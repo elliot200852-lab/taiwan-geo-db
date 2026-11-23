@@ -625,6 +625,12 @@
       "type": "區"
     },
     {
+      "id": "taichung-daan",
+      "name": "大安區",
+      "county": "臺中市",
+      "type": "區"
+    },
+    {
       "id": "taichung-dadu",
       "name": "大肚區",
       "county": "臺中市",
@@ -681,6 +687,12 @@
     {
       "id": "taichung-nan",
       "name": "南區",
+      "county": "臺中市",
+      "type": "區"
+    },
+    {
+      "id": "taichung-nantun",
+      "name": "南屯區",
       "county": "臺中市",
       "type": "區"
     },
