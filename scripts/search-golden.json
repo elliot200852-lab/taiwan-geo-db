@@ -228,5 +228,24 @@
     "kaohsiung-dashe",
     "kaohsiung-nanzi",
     "kaohsiung-niaosong"
+  ],
+  "臺北市大安區": [
+    "taipei-daan",
+    "taichung-daan"
+  ],
+  "臺中市大安區": [
+    "taichung-daan"
+  ],
+  "大安": [
+    "taichung-daan",
+    "taipei-daan",
+    "taichung-dajia",
+    "taichung-houli",
+    "new-taipei-tucheng",
+    "taichung-waipu",
+    "miaoli",
+    "taichung-qingshui",
+    "taipei-datong",
+    "taipei-songshan"
   ]
 }

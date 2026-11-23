@@ -360,6 +360,11 @@ def build_search_index(regions_parsed, themes_parsed):
         county = fm.get("county", "")
         if county and county not in kw:
             kw.append(county)
+        # 「縣市＋區名」整串也收進 kw：同名區（臺北市大安區／臺中市大安區、臺北市中山區／基隆市中山區）
+        # 用全名搜時才找得到對的那一頁（2026-11-24 臺中批 14 最後驗收中 2）
+        full = f"{county}{fm.get('name', '')}"
+        if county and fm.get("name") and full not in kw:
+            kw.append(full)
         records.append({
             "id": pid,
             "url": f"pages/{pid}.html",
