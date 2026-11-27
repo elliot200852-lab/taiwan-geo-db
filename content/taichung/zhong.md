@@ -40,7 +40,7 @@ images:
     author: "ironypoisoning"
     section: 人文地理
   - url: https://upload.wikimedia.org/wikipedia/commons/thumb/8/81/Taichu_Prefectural_Library_under_construction_1929.jpg/1280px-Taichu_Prefectural_Library_under_construction_1929.jpg
-    title: "接近竣工的臺中州立圖書館（1929 年）；文資局記它 1929 年落成，1972 年圖書館遷出後售予合作金庫"
+    title: "臺中市中區接近竣工的臺中州立圖書館（1929 年）；文資局記它 1929 年落成，1972 年圖書館遷出後售予合作金庫"
     source: Wikimedia Commons
     license: "Public domain"
     author: "Unknown author"
