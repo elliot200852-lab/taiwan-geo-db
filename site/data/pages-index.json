@@ -649,6 +649,12 @@
       "type": "區"
     },
     {
+      "id": "taichung-daya",
+      "name": "大雅區",
+      "county": "臺中市",
+      "type": "區"
+    },
+    {
       "id": "taichung-dong",
       "name": "東區",
       "county": "臺中市",
@@ -753,6 +759,12 @@
     {
       "id": "taichung-wuqi",
       "name": "梧棲區",
+      "county": "臺中市",
+      "type": "區"
+    },
+    {
+      "id": "taichung-wuri",
+      "name": "烏日區",
       "county": "臺中市",
       "type": "區"
     },

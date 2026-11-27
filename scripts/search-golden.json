@@ -4,12 +4,12 @@
     "tainan-annan",
     "taichung",
     "taichung-dong",
+    "taichung-wuri",
     "yunlin",
     "chiayi-county",
     "miaoli",
     "new-taipei-tucheng",
-    "taichung-taiping",
-    "tainan-xiaying"
+    "taichung-taiping"
   ],
   "龜山島": [
     "yilan-toucheng",
@@ -179,7 +179,7 @@
     "hualien-fuli",
     "kaohsiung-hunei",
     "kaohsiung-mituo",
-    "taitung-luye"
+    "taichung-daya"
   ],
   "東部": [
     "theme-transport",
