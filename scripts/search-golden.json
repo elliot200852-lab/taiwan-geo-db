@@ -45,6 +45,7 @@
   ],
   "客家": [
     "theme-migration",
+    "taoyuan-zhongli",
     "hualien-fenglin",
     "hsinchu-county",
     "taichung-dongshi",
@@ -52,8 +53,7 @@
     "kaohsiung",
     "taichung-xinshe",
     "taitung-guanshan",
-    "new-taipei-sanzhi",
-    "taichung"
+    "new-taipei-sanzhi"
   ],
   "原住民": [
     "theme-migration",
