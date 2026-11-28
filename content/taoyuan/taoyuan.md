@@ -66,6 +66,20 @@ sources:
   - https://plainlaw.me/posts/algal-reef-referendum
   - https://zh.wikipedia.org/zh-tw/%E8%87%BA%E7%81%A3%E6%A1%83%E5%9C%92%E5%9C%8B%E9%9A%9B%E6%A9%9F%E5%A0%B4
   - https://tcmb.culture.tw/zh-tw/detail?indexCode=Culture_Event&id=732349
+towns:
+  - taoyuan-taoyuan
+  - taoyuan-bade
+  - taoyuan-guishan
+  - taoyuan-luzhu
+  - taoyuan-dayuan
+  - taoyuan-guanyin
+  - taoyuan-xinwu
+  - taoyuan-yangmei
+  - taoyuan-zhongli
+  - taoyuan-pingzhen
+  - taoyuan-longtan
+  - taoyuan-daxi
+  - taoyuan-fuxing
 ---
 
 ## 定位速覽

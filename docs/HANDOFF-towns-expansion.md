@@ -25,6 +25,18 @@ cd ~/MyWork/taiwan-geo-db
 
 ---
 
+## 0-TY. 桃園批（13 區）
+
+- **計畫**＝`docs/taoyuan-writing-plan.md`（David 2026-11-28 點名桃園、說「升格成正式計畫，開跑」；主軸 §2、排批 §3＝2 session／7 批：6 批×2 區＋批 4 復興單區、口徑 §4、`towns:` 13 條 §6〔已貼入 `taoyuan.md`〕、人口面積 §7＝人口鎖民政局 115 年 10 月、面積表六 114 年底）。事實底稿＝`~/MyWork/_workspace/geo-ty-plan/research.md`。排序草稿＝`docs/taoyuan-ordering-draft.md`（紀錄）。
+- **流程**＝§0-TC 同一套（照 `~/MyWork/_workspace/geo-tc-briefs/b1/README.md` 的 14 步），差別：**批 1 也派 prep**（Sonnet 每區 1 支，紅隊＋三份派工單）；派工單夾＝`~/MyWork/_workspace/geo-ty-briefs/b<N>/`、工作夾＝`~/MyWork/_workspace/geo-ty-b<N>/`、紅隊報告＝`~/MyWork/_workspace/geo-kh-reviews/taoyuan-redteam-b<N>-<slug>-<日期>.md`。
+- **接力**：一批上線 verify 全綠後，在 cmux 開新空白 session 送「**桃園區下一批**」（同 2026-11-27 臺中規則）；批 7 收官後沒有下一批→寫下一縣市排序草稿交 David 裁。
+- **在製品保護**：每批開跑前把兩區 md＋html 寫進 `.git/info/exclude`，commit 前才移除（同 §0-TC 紅隊 H1）。
+- **桃園特有坑**：區公所 7 區要 `curl -sL --compressed`；桃園區網域 `www.tao.tycg.gov.tw`；桃園區檔名 `taoyuan-district.md`、id `taoyuan-taoyuan`；人口檔是 CSV（男女兩列相加）不是 xlsx。
+
+### 進度斷點（磁碟才是事實來源，這裡只放指標）
+
+- 2026-11-28：計畫寫成、`towns:` 貼入；批 1（桃園區・大溪）開跑。
+
 ## 0-TC. 臺中批（29 區）
 
 - **計畫**＝`docs/taichung-writing-plan.md`（主軸 §2、排批 §3＝3 session／15 批：14 批×2 區＋批 3 和平單區、口徑 §4、`towns:` 29 條 §6、人口面積 §7＝人口鎖 2026-08 民政局、面積 2017-08 民政局）。
