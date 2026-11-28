@@ -1207,6 +1207,18 @@
       "type": "總覽"
     },
     {
+      "id": "taoyuan-daxi",
+      "name": "大溪區",
+      "county": "桃園市",
+      "type": "區"
+    },
+    {
+      "id": "taoyuan-taoyuan",
+      "name": "桃園區",
+      "county": "桃園市",
+      "type": "區"
+    },
+    {
       "id": "taoyuan",
       "name": "桃園市",
       "county": "桃園市",

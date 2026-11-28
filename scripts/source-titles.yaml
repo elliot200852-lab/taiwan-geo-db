@@ -4717,6 +4717,30 @@ https://zh.wikipedia.org/zh-tw/%E5%8D%97%E5%8D%80_(%E8%87%BA%E4%B8%AD%E5%B8%82):
 "https://www.ctsp.gov.tw/files/d0b734c8-589f-45d7-b85c-177b69d4493a.pdf": "中部科學園區 114 年度 1 至 6 月份大事紀（中科管理局〈大事紀要〉附件 PDF）"
 "https://data.boch.gov.tw/upload/documents/2026-08-18/7ad3d1fe-01cc-444d-aefc-43b9e82b1026/097.1150625%E5%8F%A4%E7%89%A9%E5%85%AC%E5%91%8A%28%E5%A4%A7%E9%9B%85%E5%85%AC%E5%AD%B8%E6%A0%A1%E9%9B%99%E9%96%8B%E5%A5%89%E5%AE%89%E5%BA%AB%29.pdf": "臺中市政府公告：「大雅公學校雙開奉安庫」指定為本市一般古物（115 年 6 月 25 日，文資局開放資料附件 PDF）"
 
+# 桃園批 1（桃園區・大溪）
+"https://www.tao.tycg.gov.tw/cp.aspx?n=6261": "桃園市桃園區公所-行政區域"
+"https://www.tao.tycg.gov.tw/cp.aspx?n=6262": "桃園市桃園區公所-典故習俗"
+"https://www.tao.tycg.gov.tw/cp.aspx?n=6263": "桃園市桃園區公所-宗教信仰"
+"https://www.tao.tycg.gov.tw/cp.aspx?n=6270": "桃園市桃園區公所-桃仔園的緣由"
+"https://www.tao.tycg.gov.tw/cp.aspx?n=6271": "桃園市桃園區公所-篳路藍縷"
+"https://www.tao.tycg.gov.tw/cp.aspx?n=6272": "桃園市桃園區公所-承先啟後"
+"https://www.tao.tycg.gov.tw/cp.aspx?n=6274": "桃園市桃園區公所-大事記"
+"https://www.daxi.tycg.gov.tw/cp.aspx?n=7509": "桃園市大溪區公所-行政區域"
+"https://www.daxi.tycg.gov.tw/cp.aspx?n=7510": "桃園市大溪區公所-產業文化"
+"https://www.daxi.tycg.gov.tw/cp.aspx?n=7511": "桃園市大溪區公所-地理環境"
+"https://www.daxi.tycg.gov.tw/cp.aspx?n=7518": "桃園市大溪區公所-本所沿革"
+"https://data.gov.tw/dataset/168351": "桃園市人口與戶籍動態登記每月統計(109年9月起) ｜ 政府資料開放平臺"
+"https://data.gov.tw/dataset/58688": "石門水庫濁度資料 ｜ 政府資料開放平臺"
+"https://www.iatyu.nat.gov.tw/about/Articles?a=10875": "歷史沿革-桃園管理處"
+"https://www.iatyu.nat.gov.tw/fun/Articles?a=17157": "桃園大圳、新福圳專書發表-桃園管理處"
+"https://tia100.azurewebsites.net/build.html": "農水署桃園管理處-大圳建設"
+"https://www.hakka.tycg.gov.tw/cp.aspx?n=15947": "桃園市政府客家事務局-1895乙未保台紀念公園館舍介紹"
+"https://opendata.tycg.gov.tw/api/dataset/45882a42-4eea-4568-a4cc-f031b1d18418/resource/b02ddae6-1610-47b8-8312-a1b95be38b27/download": "桃園市人口與戶籍動態登記每月統計（115年10月，11510人口數.csv）"
+"https://data.boch.gov.tw/upload/documents/2022-04-19/250c0fd4-c47c-47dc-9453-e9890b33c7a1/臺內民字第0740335694號.pdf": "桃園景福宮指定古蹟公告（臺內民字第0740335694號，PDF）"
+"https://data.boch.gov.tw/upload/documents/2022-04-19/c7f2cf9a-0f6e-44f5-949f-88615f82c1ef/台(83)內民字第8378520號.pdf": "桃園忠烈祠公告為第三級古蹟（台(83)內民字第8378520號，PDF）"
+"https://data.boch.gov.tw/upload/documents/2022-04-19/ed50a121-83a1-4578-8a7f-5a45f3088727/府文資字第10900963061號.pdf": "桃園無線受信所指定市定古蹟公告（府文資字第10900963061號，PDF）"
+"https://stv.naer.edu.tw/data/supplementary/%E5%8E%9F%E4%BD%8F%E6%B0%91%E6%97%8F%E9%87%8D%E5%A4%A7%E6%AD%B7%E5%8F%B2%E4%BA%8B%E4%BB%B6%E8%A3%9C%E5%85%85%E6%95%99%E6%9D%90-%E5%A4%A7%E5%B5%99%E5%B4%81%E4%BA%8B%E4%BB%B6.pdf": "國家教育研究院〈原住民族重大歷史事件補充教材：大嵙崁事件〉（PDF）"
+
 # ---- 以下為抓取失敗／查無標題，維持裸 URL fallback（人工複查用）----
 # http://ashan.gl.ntu.edu.tw/chinese/GeoPark/SeacoastSierraGeology/SeacoastSierraGeology03/print/SeacoastSierraGeology03.pdf
 #   原因：無 <title> 標籤（可能被截斷或非 HTML）
