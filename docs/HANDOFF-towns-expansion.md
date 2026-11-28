@@ -43,6 +43,8 @@ cd ~/MyWork/taiwan-geo-db
 
 - 2026-11-28：**批 1 Opus 整批最後驗收＝NO-GO→定點修**（報告 `~/MyWork/_workspace/geo-ty-b1/final-acceptance.md`）：高 1＝大溪 L89、L91、L135 頁名「大溪區公所〈歷史沿革〉」實為〈本所沿革〉（與農水署〈歷史沿革〉撞名），已改、grep 0；低＝桃園區 L85 東門溪／小檜溪主從並陳 6270 原句；計畫 §4-B Y1 升格句標明是轉述、Y3 補 22,000 公頃／甲與 13,875／18,886 兩組並陳。字面替換以 grep 驗，未再派複驗。**已知未修（中）**：大溪 hero 西側台地邊坡偏陡、桃園區 hero 稻田偏多樓房偏疏——兩張皆無岩壁，留用，批 2 起 hero prompt 台地邊坡寫 "long gentle grassy slope, no steep edges"。批 2 派工單要補的 14 型見該報告 C 節。
 
+- 2026-11-28：**批 1 上線＝2/13**：CI run 46106802668 綠；兩頁與兩張 hero live 200、〈桃園市〉轄區列「2 / 13」；`verify_live_images` 2227 張，本批兩頁零問題，其餘只剩既有 29 張「大小不符」漂移（非本批，同 open-item geo-live-local-webp-size-drift）。**下一步＝在新 cmux session 送「桃園區下一批」跑批 2（中壢・蘆竹）**；批 2 prep 先讀 `~/MyWork/_workspace/geo-ty-b1/final-acceptance.md` C 節（派工單要補的 14 型）與兩份紅隊報告。
+
 ## 0-TC. 臺中批（29 區）
 
 - **計畫**＝`docs/taichung-writing-plan.md`（主軸 §2、排批 §3＝3 session／15 批：14 批×2 區＋批 3 和平單區、口徑 §4、`towns:` 29 條 §6、人口面積 §7＝人口鎖 2026-08 民政局、面積 2017-08 民政局）。
