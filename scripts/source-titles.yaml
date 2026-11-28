@@ -4,6 +4,26 @@
 # 母本 content/**/*.md 不記標題——這裡是唯一 SSOT。
 # 人工補洞：直接在下方加一行 `url: 標題`；重跑本腳本不會清掉人工值，
 # 除非該 URL 這次重新抓到了新標題（以新抓到的為準）。
+https://airport-city.caa.gov.tw/PlanRange.aspx?a=1511: 計畫範圍 - 桃園航空城核心計畫
+https://data.gov.tw/dataset/31915: 民航運輸各機場營運量－按機場分 ｜ 政府資料開放平臺
+https://sdgs.tycg.gov.tw/News_Content.aspx?n=17904&s=1261765: 凌雲展翅．桃園起飛—航空城開發計畫
+https://tcmb.culture.tw/zh-tw/detail?indexCode=Culture_Place&id=179964: 黃泥塘｜國家文化記憶庫
+https://urdb.tycg.gov.tw/News_Content.aspx?n=10710&s=1058458: 桃園航空城計畫辦理情形
+https://web.wra.gov.tw/shihmen/cp.aspx?n=7474: 石門水庫-石建會時期
+https://www.archives.gov.tw/tw/arctw/69-2002.html: 國家發展委員會檔案管理局－歷史文章－桃園國際機場與周邊交通的發展
+https://www.caa.gov.tw/FileAtt.ashx?lang=1&id=42026: 表3 民航運輸各機場營運量－按機場分（交通部民用航空局，中華民國41年起至115年10月，檔名 115年1~12月_1736_114526.ods）
+https://www.dayuan.tycg.gov.tw/cp.aspx?n=7610: 桃園市大園區公所-大園巡禮
+https://www.dayuan.tycg.gov.tw/cp.aspx?n=7611: 桃園市大園區公所-地理環境
+https://www.dayuan.tycg.gov.tw/cp.aspx?n=7618: 桃園市大園區公所-未來展望
+https://www.dayuan.tycg.gov.tw/cp.aspx?n=7619: 桃園市大園區公所-本所沿革
+https://www.iasme.nat.gov.tw/about/Articles?a=10881: 歷史沿革-石門管理處
+https://www.iasme.nat.gov.tw/about/Articles?a=10882: 灌區環境-石門管理處
+https://www.iatyu.nat.gov.tw/about/WorkStationPage?a=10161&id=8&q=: 工作站分布-桃園管理處
+https://www.iatyu.nat.gov.tw/fun/ShuizhenPage?a=10173&q=&p=1&id=125: 桃園大圳4-7號池-桃園管理處
+https://www.longtan.tycg.gov.tw/cp.aspx?n=6982: 桃園市龍潭區公所-地理環境
+https://www.longtan.tycg.gov.tw/cp.aspx?n=6983: 桃園市龍潭區公所-行政區域
+https://www.longtan.tycg.gov.tw/cp.aspx?n=6985: 桃園市龍潭區公所-龍潭簡介
+https://www.longtan.tycg.gov.tw/cp.aspx?n=6987: 桃園市龍潭區公所-農特產
 "https://www.nusc.gov.tw/share/file/convenience/YlLVeKIF8yvTAIk-PbQx2A__.pdf": "稀有、特殊的溫泉產物——北投石（經濟部地質調查所《地質》專題 PDF）"
 "https://www.nusc.gov.tw/share/file/convenience/M7rbusR-jGPbLAuPi2bfkg__.pdf": "北投石大事記（經濟部地質調查所《地質》專題 PDF）"
 "https://cybsbox.cy.gov.tw/CYBSBoxSSL/edoc/download/45305": "我國溫泉開發與管理維護機制探討（監察院 105 年專案調查研究報告 PDF）"
@@ -17,6 +37,8 @@
 "https://www.beitun.taichung.gov.tw/927166/post": "臺中市北屯區公所-旅遊景點-臺中市文昌公廟"
 "https://www.beitun.taichung.gov.tw/3668971/post": "臺中市北屯區公所-旅遊景點-一德洋樓(林懋陽故居)"
 "https://www.beitun.taichung.gov.tw/922586/post": "臺中市北屯區公所-鄰里服務-各里長、里幹事通訊一覽表"
+https://www.wra.gov.tw/epaper/Article_Detail.aspx?s=1341&n=30173: 水利署電子報-1964年6月14日－石門水庫竣工典禮
+https://www.wra.gov.tw/wranb/News_Content.aspx?n=36731&s=191665: 水利署北區水資源分署-中央機關管轄-石門水庫
 "https://zh.wikipedia.org/zh-tw/%E5%8C%97%E5%B1%AF%E5%8D%80": "北屯區 - 維基百科"
 "https://www.waipu.taichung.gov.tw/983304/983307/983313/983316/1320377/post": "臺中市外埔區公所-歷史沿革-歷史沿革"
 "https://www.waipu.taichung.gov.tw/983304/983307/983313/983319/1320383/post": "臺中市外埔區公所-地理環境-地理環境"

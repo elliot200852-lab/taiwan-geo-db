@@ -1213,6 +1213,18 @@
       "type": "區"
     },
     {
+      "id": "taoyuan-dayuan",
+      "name": "大園區",
+      "county": "桃園市",
+      "type": "區"
+    },
+    {
+      "id": "taoyuan-longtan",
+      "name": "龍潭區",
+      "county": "桃園市",
+      "type": "區"
+    },
+    {
       "id": "taoyuan-luzhu",
       "name": "蘆竹區",
       "county": "桃園市",
