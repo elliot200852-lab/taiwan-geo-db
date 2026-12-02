@@ -1219,6 +1219,12 @@
       "type": "區"
     },
     {
+      "id": "taoyuan-fuxing",
+      "name": "復興區",
+      "county": "桃園市",
+      "type": "區"
+    },
+    {
       "id": "taoyuan-longtan",
       "name": "龍潭區",
       "county": "桃園市",
