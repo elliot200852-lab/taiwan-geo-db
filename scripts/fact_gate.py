@@ -115,14 +115,16 @@ def fetch_text(url: str, cache_dir: Path) -> str | None:
     cache_dir.mkdir(parents=True, exist_ok=True)
     f = cache_dir / (hashlib.md5(url.encode()).hexdigest() + ".txt")
     if f.exists():
-        _cache[url] = f.read_text(encoding="utf-8")
+        cached = f.read_text(encoding="utf-8")
+        # 舊版沒嗅探 %PDF，快取裡可能留著 PDF 位元組當正文（2026-12 桃園批 4 MagazineFile/7120）→ 當抓不到。
+        _cache[url] = None if cached.lstrip().startswith("%PDF") else cached
         return _cache[url]
     if ("tcmb.culture.tw" in url or "awFastDownload" in url
             or re.search(r"\.(xls|xlsx|ods|pdf|zip)(\?|$)", url, re.I)):
         _cache[url] = None      # TCMB 禁打；二進位檔不比對
         return None
     try:
-        r = subprocess.run(["curl", "-sL", "-m", "20", "-A", "Mozilla/5.0 (fact_gate)", url],
+        r = subprocess.run(["curl", "-sL", "--compressed", "-m", "20", "-A", "Mozilla/5.0 (fact_gate)", url],
                            capture_output=True, timeout=25)
         # Big5 舊站（例：宜蘭縣觀光網鯖魚節頁，連 charset 都沒宣告）用 utf-8 會解成亂碼、引文明明在卻判 ✗
         # （2026-10-08 tw-geo-3min ep05 查證回饋實測）：utf-8 嚴格解不過、cp950 嚴格解得過才改用 cp950。
@@ -134,6 +136,11 @@ def fetch_text(url: str, cache_dir: Path) -> str | None:
             except UnicodeDecodeError:
                 raw = r.stdout.decode("utf-8", "ignore")
     except Exception:
+        _cache[url] = None
+        return None
+    # 無副檔名的 PDF（例：林業署 MagazineFile/7120）副檔名規則擋不到，拿位元組當正文會判 ✗ → 嗅探檔頭標「?」。
+    # 抓取一律帶 --compressed：*.tycg.gov.tw 等站不帶會卡死或回壓縮位元組（2026-12 桃園批 4 工具欠帳）。
+    if r.stdout.lstrip()[:5] == b"%PDF-":
         _cache[url] = None
         return None
     if r.returncode != 0 or not raw or "<html" not in raw.lower() and len(raw) < 200:
