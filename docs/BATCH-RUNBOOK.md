@@ -114,5 +114,6 @@ git restore site/                     # build 產物先還原，機械鏈才正�
 
 ## 修訂
 
+- 2026-12-05：桃園批 5 後微調（範本第 3 行七份一致並加「分叉槽只留一種」；prep-common 重排工具路徑行補「結構範本」、本區重點補兩區批版型、轄區列槽名統一並註三種寫法對應三個輸出；chain-common 補 hero 地形詞照區單、`fetch_source_titles.py` 無 argparse 警告；district-writer／check 互不越界句收斂為全頁一行〔段三〕；LESSONS 併入 L84–L87、L56／L70 併入他條）。
 - 2026-12-03：驗收後修訂（fresh 驗收 H1–H3／M1–M6／L1–L5）：路徑記號拆出 `<城市碼>`／`<城市>`／`<城市中文>`；步驟 1 只填 prep-common、其餘三份移到步驟 2 收件後填；體積上限唯一出處＝prep-common；步驟 12 加防膨脹三條。
 - 2026-12-03：初版。取代 `~/MyWork/_workspace/geo-tc-briefs/b1/README.md`（臺中 14 步，歷史出處）與各批 PROGRESS 裡的「步驟 A／B」口頭用法；新步驟 1＝填範本（舊步驟 A＝改寫上一批派工單，已廢）、步驟 2＝prep（舊步驟 B）、步驟 12 新增「收教訓」。
