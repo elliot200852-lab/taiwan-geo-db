@@ -1225,6 +1225,12 @@
       "type": "區"
     },
     {
+      "id": "taoyuan-guishan",
+      "name": "龜山區",
+      "county": "桃園市",
+      "type": "區"
+    },
+    {
       "id": "taoyuan-longtan",
       "name": "龍潭區",
       "county": "桃園市",
@@ -1247,6 +1253,12 @@
       "name": "桃園市",
       "county": "桃園市",
       "type": "直轄市"
+    },
+    {
+      "id": "taoyuan-xinwu",
+      "name": "新屋區",
+      "county": "桃園市",
+      "type": "區"
     },
     {
       "id": "taoyuan-zhongli",
