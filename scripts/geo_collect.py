@@ -12,7 +12,7 @@ stdout 只印 ≤60 行摘要；判斷（讀原文、判讀主張）仍留給 ag
         --stage prep --out ~/MyWork/_workspace/geo-ty-b5/collect
     .venv/bin/python3 scripts/geo_collect.py --selftest
 
-  --out      collect 根夾；腳本自建 <out>/<slug>/<stage>-<YYYYMMDD-HHMM>/ 並在 stdout 印 OUTDIR=...
+  --out      collect 根夾；腳本自建 <out>/<slug>/<stage>-<YYYYMMDD-HHMM>/ 並在 stdout 第 2 行印 OUTDIR: <路徑>（冒號；run_batch 兩種寫法都收）
              （各關各自一個夾；同一 <out>/<slug>/ 底下其他關的 boch-raw/ 是 BOCH 受阻時的備援副本）
   --stage    prep|writer|check|fresh|final。只影響輸出夾名與 BOCH 備援規則：
              check／fresh／final 落到備援副本＝「未獨立覆核」、BOCH 記 PARTIAL（不算已查證）。
@@ -20,6 +20,8 @@ stdout 只印 ≤60 行摘要；判斷（讀原文、判讀主張）仍留給 ag
   --skip / --only  以逗號分項：boch,pop,office,kw,commons,contact（例 --skip commons）
   --deadline 整支腳本牆鐘上限秒數（預設 1500）；超過的項目標 FAIL 並繼續收尾，不卡住
   --cache-from  額外的 BOCH 備援夾（含 boch-raw/ 的上層夾），可重複
+  --commons-wait-single / --commons-wait-total  Commons 吃到 429 時願意等的秒數上限（單次 900／累計 1800；等完從同一請求接著做，超過才放棄、該項記 PARTIAL）
+  --into <既有輸出夾>  補抓：只重跑 --only commons,contact，沿用已抓到的縮圖、只補缺的；有改善才換進該夾並改寫 SUMMARY.md／run.json
 
 輸出（全部在 OUTDIR）：SUMMARY.md、boch.tsv、boch-diff.tsv、boch-raw/<表>.json、pop.json、
   office/<id>.html|.txt、office-index.tsv、kw-hits.md、commons.tsv、contact-<n>.jpg、run.json
@@ -29,13 +31,19 @@ stdout 只印 ≤60 行摘要；判斷（讀原文、判讀主張）仍留給 ag
 摘要最後一行一定是 `STATUS: OK|PARTIAL|FAIL ...` 並列出失敗項目。
 
 網路規則（沿用計畫與 prep-common 限制④）：區公所 `curl -sL --compressed -m 40`、失敗重試 1 次、
-不偽裝 UA；`tcmb.culture.tw` 禁抓；BOCH 全程 NFKC 比對；Commons 帶說明性 UA、API 間隔 ≥3 秒。
+不偽裝 UA；`tcmb.culture.tw` 禁抓；BOCH 全程 NFKC 比對；Commons 帶說明性 UA。
+Commons／upload.wikimedia.org 的所有請求走 CommonsGate：全機共用一把檔案鎖（/tmp/taiwan-geo-db-commons.lock），任兩次請求
+（含不同行程）相隔 ≥3.1 秒；吃到 429 依 Retry-After 等（單次 ≤900 秒、累計 ≤1800 秒；冷卻也寫在鎖檔裡，別的行程一起等），
+等完從同一個請求接著做；超過上限才放棄（之後的請求不再發、該項 PARTIAL）。
 """
 import argparse
 import concurrent.futures as cf
+import contextlib
+import fcntl
 import hashlib
 import html as htmlmod
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -62,8 +70,14 @@ BOCH_TABLES = ["1.1", "1.2", "1.3", "1.4", "2.1", "3.1", "3.2", "4.1", "4.2", "5
 BOCH_URL = "https://data.boch.gov.tw/opendata/v2/assetsCase/{}.json"
 BOCH_PROBE_TABLE = "1.3"       # 小表（約 90KB），用來先探活；整站死了就不逐表等 200 秒
 COMMONS_API = "https://commons.wikimedia.org/w/api.php"
-COMMONS_UA = "taiwan-geo-db-collect/1.0 (education; non-commercial classroom research)"
-COMMONS_GAP = 3.1              # Commons API 間隔（規格：≥3 秒）
+COMMONS_UA = "taiwan-geo-db-collect/1.0 (education; non-commercial classroom research)"   # 只放專案名與用途（站方 UA 政策要求可辨識的客戶端名；不放個人姓名與信箱）
+COMMONS_GAP = 3.1              # 全機器共用的請求間隔（API 與縮圖一律；規格：≥3 秒）。原本縮圖 1.5 秒、兩區並行時合計約 80 次/分，是 429 的主因
+COMMONS_LOCK = "/tmp/taiwan-geo-db-commons.lock"   # 固定路徑（不用 TMPDIR：各行程的暫存夾可能不同，鎖就失效）；裡面存上次請求時間與冷卻到何時
+COMMONS_WAIT_SINGLE_S = 900    # 單次 429 願意等的上限。實測 Retry-After 多為 600，留 50% 餘裕；更長＝站方長封鎖，等下去只會卡住批次
+COMMONS_WAIT_TOTAL_S = 1800    # 一次執行累計等待上限（約三次 600 秒）；超過就放棄、該項記 PARTIAL，交給 run_batch 稍後補抓
+COMMONS_MAX_TRIES = 12         # 同一請求連吃限流的保險絲（實際由上面兩個等待上限先擋）
+COMMONS_THUMB_WIDTH = 330      # imageinfo 的 iiurlwidth：站方標準縮圖寬（20,40,60,120,250,330,500,960,1280,1920,3840）；非標準寬要現場生成、較易 429
+COMMONS_BITMAP = ("image/jpeg", "image/png", "image/webp", "image/tiff")
 COMMONS_MAX_CANDIDATES = 30
 COUNTY_NAMES = {"新北市", "臺北市", "桃園市", "臺中市", "臺南市", "高雄市", "宜蘭縣", "新竹縣", "苗栗縣",
                 "彰化縣", "南投縣", "雲林縣", "嘉義縣", "屏東縣", "臺東縣", "花蓮縣", "澎湖縣", "基隆市",
@@ -139,21 +153,6 @@ def retry_after(hdr_path, default=60):
         return int(m[-1]) if m else default
     except Exception:
         return default
-
-
-class RateLimit:
-    """Wikimedia 429 處置：Retry-After ≤20 秒就等一次；更長（常見 600 秒）＝本次執行內不再打該站，
-    後續請求直接記為 skipped。不換 UA、不繞道（遵守站方限流）。"""
-    def __init__(self):
-        self.until = 0.0
-        self.hits = 0
-
-    def blocked(self):
-        return time.time() < self.until
-
-    def note(self, seconds):
-        self.hits += 1
-        self.until = max(self.until, time.time() + seconds)
 
 
 class Log:
@@ -869,46 +868,146 @@ def run_kw(ctx, office_info):
 
 # ───────────────────────── 項 5、6：Commons 與拼版 ─────────────────────────
 
+class CommonsGate:
+    """所有打 commons.wikimedia.org／upload.wikimedia.org 的請求都經過這裡（同一台機器上的所有行程共用）。
+    ① 跨行程檔案鎖（fcntl.flock，鎖檔 COMMONS_LOCK）：同一時間只有一個行程在發請求。
+       兩區並行 collect（run_batch）、各關自跑 geo_collect、補抓，全部排同一條隊，不會同時打。
+    ② 全機共用的間隔與冷卻：鎖檔裡存「上次請求時間」與「冷卻到何時」。任何行程吃到 429 就寫下冷卻，
+       其他行程拿到鎖後看到冷卻也先等（不重複去撞）。等待時不握鎖，別的行程不會被卡在鎖上。
+    ③ 429 依 Retry-After 等：單次上限 max_single、累計上限 max_total；等完從同一個請求接著做（不放棄整項）。
+       超過上限才放棄：之後的請求直接回 -429、不再發，呼叫端把該項記 PARTIAL（不換 UA、不繞道）。
+    sleep／clock／http 可注入：selftest 不真等、不連網。沒有鎖檔可用（目錄不可寫）時退回行程內記憶，
+    只失去跨行程，仍保有間隔與冷卻，並記 lock_error。"""
+
+    def __init__(self, dl=None, max_single=None, max_total=None, gap=None, lock_path=None, sleep=None, clock=None, http=None):
+        self.dl = dl
+        self.max_single = COMMONS_WAIT_SINGLE_S if max_single is None else max_single
+        self.max_total = COMMONS_WAIT_TOTAL_S if max_total is None else max_total
+        self.gap = COMMONS_GAP if gap is None else gap
+        self.lock_path = str(lock_path or COMMONS_LOCK)
+        self.sleep = sleep or time.sleep
+        self.clock = clock or time.time
+        self.http = http or self._curl
+        self.waited = 0.0
+        self.hits = 0
+        self.retry_afters = []
+        self.gave_up = ""
+        self.n_req = 0
+        self.lock_error = ""
+        self._mem = {}
+
+    def _curl(self, url, path, mt, head, hdr):
+        return curl(url, path, max_time=mt, ua=COMMONS_UA, head=head, dl=self.dl, hdr=hdr)
+
+    @contextlib.contextmanager
+    def _locked(self):
+        fd = None
+        try:
+            fd = os.open(self.lock_path, os.O_RDWR | os.O_CREAT, 0o666)
+            fcntl.flock(fd, fcntl.LOCK_EX)
+        except OSError as e:
+            if fd is not None:
+                os.close(fd)
+            fd = None
+            self.lock_error = f"{type(e).__name__}: {e}"
+        st = self._mem
+        if fd is not None:
+            try:
+                raw = os.read(fd, 4096)
+                st = json.loads(raw.decode("utf-8")) if raw.strip() else {}
+            except Exception:
+                st = {}
+        try:
+            yield st
+        finally:
+            if fd is not None:
+                try:
+                    os.lseek(fd, 0, 0)
+                    os.ftruncate(fd, 0)
+                    os.write(fd, json.dumps(st).encode("utf-8"))
+                except OSError:
+                    pass
+                fcntl.flock(fd, fcntl.LOCK_UN)
+                os.close(fd)
+
+    def request(self, url, path, mt=40, head=False, hdr=None):
+        """回 (http_code, rc, err)。code＝-429：因限流放棄（本次執行之後的請求都不再發）。"""
+        if self.gave_up:
+            return -429, 0, "gate-gave-up"
+        hdr = hdr or Path(str(path) + ".hdr")
+        for _ in range(COMMONS_MAX_TRIES):
+            wait = 0.0
+            with self._locked() as st:
+                now = self.clock()
+                until = float(st.get("until", 0))
+                if until > now:
+                    wait = until - now                      # 別的行程（或自己上一次）吃到 429 留下的冷卻
+                else:
+                    pause = float(st.get("last", 0)) + self.gap - now
+                    if pause > 0:
+                        self.sleep(pause)
+                    if self.dl is not None and self.dl.expired():
+                        return 0, -1, "deadline"
+                    code, rc, err = self.http(url, path, mt, head, hdr)
+                    st["last"] = self.clock()
+                    self.n_req += 1
+                    if code != 429:
+                        return code, rc, err
+                    ra = retry_after(hdr)
+                    self.hits += 1
+                    self.retry_afters.append(ra)
+                    st["until"] = st["last"] + ra + 1
+                    wait = ra + 1
+            if wait > self.max_single:
+                self.gave_up = f"冷卻 {wait:.0f}s 超過單次等待上限 {self.max_single}s（Retry-After {self.retry_afters[-1] if self.retry_afters else '?'}）"
+                return -429, 0, "wait-exceeds-single-cap"
+            if self.waited + wait > self.max_total:
+                self.gave_up = f"累計等待 {self.waited:.0f}s＋這次 {wait:.0f}s 超過累計上限 {self.max_total}s"
+                return -429, 0, "wait-exceeds-total-cap"
+            self.sleep(wait)
+            self.waited += wait
+        self.gave_up = f"同一請求連吃 {COMMONS_MAX_TRIES} 次限流"
+        return -429, 0, "too-many-tries"
+
+    def summary(self):
+        return {"hits": self.hits, "waited_s": round(self.waited, 1), "retry_after": list(self.retry_afters),
+                "gave_up": self.gave_up, "requests": self.n_req, "lock_error": self.lock_error}
+
+
 class CommonsClient:
-    def __init__(self, dl, workdir, rl):
-        self.dl, self.workdir, self.last, self.rl = dl, workdir, 0.0, rl
+    def __init__(self, gate, workdir):
+        self.gate, self.workdir = gate, workdir
         self.n = 0
 
     def api(self, params):
-        if self.rl.blocked():
-            return None
-        wait = COMMONS_GAP - (time.time() - self.last)
-        if wait > 0:
-            time.sleep(wait)
         qs = "&".join(f"{k}={quote(str(v))}" for k, v in {**params, "format": "json"}.items())
         p = self.workdir / f"api-{self.n}.json"
         hp = self.workdir / f"api-{self.n}.hdr"
         self.n += 1
-        for attempt in (1, 2):
-            code, rc, err = curl(f"{COMMONS_API}?{qs}", p, max_time=40, ua=COMMONS_UA, dl=self.dl, hdr=hp)
-            self.last = time.time()
+        for _attempt in (1, 2):                              # 429 由 gate 等；這裡只重試一般失敗（5xx、逾時）
+            code, rc, err = self.gate.request(f"{COMMONS_API}?{qs}", p, 40, hdr=hp)
             if code == 200 and rc == 0:
                 try:
                     return json.loads(p.read_text(encoding="utf-8"))
                 except Exception:
                     pass
-            if code == 429:
-                ra = retry_after(hp)
-                if ra > 20:
-                    self.rl.note(ra)
-                    return None
-                time.sleep(ra + 1)
-            else:
-                time.sleep(COMMONS_GAP)
+            if code == -429 or (code == 0 and rc == -1):
+                return None
         return None
+
+
+def commons_prefilter(r):
+    """資料面可用：有作者與授權、沒被他頁用、點陣圖、寬≥800。不符的不下載縮圖（省請求）。"""
+    return bool(r["license"] and r["author"] and not r["used_by"] and r["mime"] in COMMONS_BITMAP and (r["w"] or 0) >= 800)
 
 
 def run_commons(ctx, boch_future=None):
     out, dl, log, dcfg = ctx["outdir"], ctx["dl"], ctx["log"], ctx["dcfg"]
+    cdl = ctx.get("commons_dl") or dl                       # Commons 的牆鐘上限＝--deadline＋允許的等待（等 429 的時間不吃掉別項）
     work = out / "commons-raw"
     work.mkdir(exist_ok=True)
-    rl = RateLimit()
-    cl = CommonsClient(dl, work, rl)
+    gate = ctx.get("commons_gate") or CommonsGate(cdl)
+    cl = CommonsClient(gate, work)
     titles, why = [], {}
 
     def add(tt, w):
@@ -916,6 +1015,17 @@ def run_commons(ctx, boch_future=None):
             if t not in why:
                 why[t] = w
                 titles.append(t)
+
+    def rate_notes():
+        sm = gate.summary()
+        if sm["lock_error"]:
+            log.add("commons", f"鎖檔不可用（{sm['lock_error']}）：退回行程內限流，沒有跨行程排隊")
+        if sm["gave_up"]:
+            log.add("commons", f"Wikimedia 限流：{sm['gave_up']}；已等 {sm['waited_s']}s、之後的請求不再發（縮圖狀態 -429），該項記 PARTIAL。"
+                               f"run_batch 會在寫作前自動補抓；手動補抓：--only commons,contact --into <此夾>")
+        elif sm["hits"]:
+            log.add("commons", f"Wikimedia 回 429 共 {sm['hits']} 次（Retry-After {sm['retry_after']}s）：依 Retry-After 等了 {sm['waited_s']}s 後從同一個請求接著做，已完成")
+        return sm
 
     errors = 0
     calls = 0
@@ -964,13 +1074,15 @@ def run_commons(ctx, boch_future=None):
             if by_src[k] and len(titles) < COMMONS_MAX_CANDIDATES:
                 titles.append(by_src[k].pop(0))
     if not titles:
+        sm = rate_notes()
         return {"status": "FAIL" if errors else "PARTIAL", "n": 0, "usable": 0, "api_calls": calls, "errors": errors,
-                "rows": []}
+                "rows": [], "rate": sm, "reused": 0, "skipped": 0}
     info = {}
     for i in range(0, len(titles), 20):
         batch = titles[i:i + 20]
+        # iiurlwidth 用站方標準縮圖寬（COMMONS_THUMB_WIDTH）：非標準寬要現場生成，是限流的主因之一
         d = cl.api({"action": "query", "prop": "imageinfo", "titles": "|".join(batch),
-                    "iiprop": "url|extmetadata|size|mime", "iiurlwidth": 300})
+                    "iiprop": "url|extmetadata|size|mime", "iiurlwidth": COMMONS_THUMB_WIDTH})
         calls += 1
         if d is None:
             errors += 1
@@ -997,45 +1109,37 @@ def run_commons(ctx, boch_future=None):
                      "author": g("Artist"), "license": g("LicenseShortName"), "license_url": g("LicenseUrl"),
                      "credit": g("Credit"), "date": g("DateTimeOriginal") or g("DateTime"), "desc": g("ImageDescription")[:120],
                      "used_by": usedby, "head": 0})
-    # HEAD 狀態與縮圖下載（upload.wikimedia.org）：每次請求間隔 ≥1.5 秒；429 依 Retry-After 處置（見 RateLimit）
+    # 縮圖下載（upload.wikimedia.org）也走同一個閘（同鎖、同間隔、同冷卻）。
+    # 只下載資料面可用的候選（commons_prefilter）；不符的記 -1、不發請求。補抓時（--into）已有的縮圖直接沿用。
     thumbs = out / "commons-raw" / "thumbs"
     thumbs.mkdir(exist_ok=True)
-    last_up = [0.0]
-
-    def up_curl(url, path, mt, head=False):
-        if rl.blocked():
-            return -429, 0          # -429＝因限流本次不再請求
-        code = rc = 0
-        for _try in range(2):
-            w = 1.5 - (time.time() - last_up[0])
-            if w > 0:
-                time.sleep(w)
-            hp = work / "up.hdr"
-            code, rc, _ = curl(url, path, max_time=mt, ua=COMMONS_UA, head=head, dl=dl, hdr=hp)
-            last_up[0] = time.time()
-            if code != 429:
-                break
-            ra = retry_after(hp)
-            if ra > 20:
-                rl.note(ra)
-                break
-            time.sleep(ra + 1)
-        return code, rc
-
+    reuse = ctx.get("commons_reuse") or {}
+    n_reused = n_skip = 0
     for n, r in enumerate(rows, 1):
         r["n"] = n
-        if dl.expired():
+        if cdl.expired():
             break
         # 不對原圖發 HEAD：實測 upload.wikimedia.org 對原圖 HEAD 會直接 429（Retry-After 600）。
         # 改以「縮圖 GET 回 200」當檔案可取得的證據（r["head"] 欄沿用此名，存縮圖 GET 狀態碼）。
         r["head"] = 0
-        if r["thumb"]:
-            tp = thumbs / f"{n:02d}.jpg"
-            c2, _ = up_curl(r["thumb"], tp, 30)
-            r["head"] = c2
-            r["thumb_path"] = str(tp) if c2 == 200 and tp.exists() else ""
-    if rl.hits:
-        log.add("commons", f"Wikimedia 回 429（Retry-After 長）：本次不再請求，之後的縮圖狀態記 -429；{rl.hits} 次觸發。稍後（約 10 分鐘）重跑 --only commons,contact")
+        if not r["thumb"]:
+            continue
+        if not commons_prefilter(r):
+            r["head"] = -1
+            n_skip += 1
+            continue
+        tp = thumbs / f"{n:02d}.jpg"
+        src = reuse.get(r["title"])
+        if src and Path(src).exists():
+            shutil.copyfile(src, tp)
+            r["head"] = 200
+            r["thumb_path"] = str(tp)
+            n_reused += 1
+            continue
+        c2, _rc, _err = gate.request(r["thumb"], tp, 30, hdr=work / "up.hdr")
+        r["head"] = c2
+        r["thumb_path"] = str(tp) if c2 == 200 and tp.exists() else ""
+    sm = rate_notes()
     hdr = ["n", "title", "來源(查詢)", "寬x高", "mime", "作者", "授權", "授權網址", "日期", "縮圖GET", "已被他頁用", "原圖URL", "說明"]
     lines = ["\t".join(hdr)]
     for r in rows:
@@ -1045,16 +1149,18 @@ def run_commons(ctx, boch_future=None):
     (out / "commons.tsv").write_text("\n".join(lines) + "\n", encoding="utf-8")
     # 可用：縮圖 GET 200、有授權與作者、非他頁已用、是點陣圖且寬≥800
     for r in rows:
-        r["usable"] = bool(r["head"] == 200 and r["license"] and r["author"] and not r["used_by"]
-                           and r["mime"] in ("image/jpeg", "image/png", "image/webp", "image/tiff") and (r["w"] or 0) >= 800)
+        r["usable"] = bool(r["head"] == 200 and commons_prefilter(r))
     usable = sum(1 for r in rows if r["usable"])
-    n_head_bad = sum(1 for r in rows if r["head"] != 200)
+    n_head_bad = sum(1 for r in rows if r["head"] not in (200, -1))
     st = "OK" if rows and errors == 0 and n_head_bad == 0 else ("PARTIAL" if rows else "FAIL")
     if n_head_bad:
         log.add("commons", f"{n_head_bad} 張縮圖 GET 不是 200（-429＝限流略過、0＝無縮圖網址），這些不算可用")
+    if n_skip:
+        log.add("commons", f"{n_skip} 張資料面不符（缺作者／授權、他頁已用、非點陣圖或寬<800）：不下載縮圖，縮圖GET 欄記 -1")
     if errors:
         log.add("commons", f"{errors} 次 Commons API 失敗（已跳過）")
-    return {"status": st, "n": len(rows), "usable": usable, "api_calls": calls, "errors": errors, "rows": rows}
+    return {"status": st, "n": len(rows), "usable": usable, "api_calls": calls, "errors": errors, "rows": rows,
+            "rate": sm, "reused": n_reused, "skipped": n_skip}
 
 
 PIL_SCRIPT = r'''
@@ -1137,6 +1243,26 @@ def fmt_rank(r):
     return "-" if r is None else str(r)
 
 
+def commons_line(c, status="SKIP"):
+    if not c:
+        return f"## 5 Commons [{status}]"
+    s = f"## 5 Commons [{c['status']}]　候選 {c['n']}、可用 {c['usable']}（縮圖 GET 200＋有作者授權＋未被他頁用＋寬≥800）、API {c['api_calls']} 次、失敗 {c['errors']}（commons.tsv）"
+    rt = c.get("rate") or {}
+    if rt.get("hits"):
+        s += f"　429 {rt['hits']} 次（Retry-After {','.join(str(x) for x in rt['retry_after'])}s）、已等 {rt['waited_s']:.0f}s"
+        if rt.get("gave_up"):
+            s += f"、放棄：{rt['gave_up']}"
+    elif rt.get("gave_up"):
+        s += f"　放棄：{rt['gave_up']}"
+    return s
+
+
+def contact_line(ct, status="SKIP"):
+    if not ct:
+        return f"## 6 拼版 [{status}]"
+    return f"## 6 拼版 [{ct['status']}]　" + (" ".join(ct["files"]) if ct["files"] else "無")
+
+
 def build_summary(ctx, R, statuses, elapsed):
     L = []
     nm = ctx["name"]
@@ -1188,15 +1314,9 @@ def build_summary(ctx, R, statuses, elapsed):
     else:
         L.append(f"## 4 關鍵詞定位 [{statuses.get('kw', 'SKIP')}]")
     c = R.get("commons")
-    if c:
-        L.append(f"## 5 Commons [{c['status']}]　候選 {c['n']}、可用 {c['usable']}（縮圖 GET 200＋有作者授權＋未被他頁用＋寬≥800）、API {c['api_calls']} 次、失敗 {c['errors']}（commons.tsv）")
-    else:
-        L.append(f"## 5 Commons [{statuses.get('commons', 'SKIP')}]")
+    L.append(commons_line(c, statuses.get("commons", "SKIP")))
     ct = R.get("contact")
-    if ct:
-        L.append(f"## 6 拼版 [{ct['status']}]　" + (" ".join(ct["files"]) if ct["files"] else "無"))
-    else:
-        L.append(f"## 6 拼版 [{statuses.get('contact', 'SKIP')}]")
+    L.append(contact_line(ct, statuses.get("contact", "SKIP")))
     notes = ctx["log"].notes
     if notes:
         L.append("## 備註")
@@ -1210,6 +1330,97 @@ def build_summary(ctx, R, statuses, elapsed):
         extra = len(L) - 59
         L = L[:58] + [f"…（摘要超過 60 行，截去 {extra} 行，完整見 run.json）", L[-1]]
     return "\n".join(L)
+
+
+# ───────────────────────── 補抓（--into）：只重跑 Commons 與拼版，結果套回原輸出夾 ─────────────────────────
+
+def load_commons_reuse(target):
+    """回 {title: 既有縮圖路徑}：只收上次縮圖 GET＝200 且檔案還在的（補抓時不重抓，只補缺的）。"""
+    reuse = {}
+    tsv = Path(target) / "commons.tsv"
+    if not tsv.exists():
+        return reuse
+    for ln in tsv.read_text(encoding="utf-8").splitlines()[1:]:
+        c = ln.split("\t")
+        if len(c) > 9 and c[9] == "200" and c[0].isdigit():
+            fp = Path(target) / "commons-raw" / "thumbs" / f"{int(c[0]):02d}.jpg"
+            if fp.exists():
+                reuse[c[1]] = str(fp)
+    return reuse
+
+
+def finish_backfill(a, ctx, R, statuses, target, staging, t0):
+    """補抓結果套回原輸出夾。只有「縮圖 200 的張數沒變少」才換掉舊的 commons.tsv／commons-raw／contact 並改寫 SUMMARY.md、run.json；
+    否則原夾不動、只記一筆（避免一次放棄的補抓把上次已抓到的蓋掉）。回退出碼（以 commons／contact 的有效狀態為準）。"""
+    new = R.get("commons") or {}
+    old_ok = len(load_commons_reuse(target))
+    new_ok = sum(1 for r in (new.get("rows") or []) if r.get("head") == 200)
+    improved = bool(new.get("rows")) and new_ok >= old_ok
+    log = ctx["log"]
+    sp, rp = target / "SUMMARY.md", target / "run.json"
+    run = json.loads(rp.read_text(encoding="utf-8"))
+    merged = dict(run.get("statuses") or {})
+    ct = R.get("contact") or {}
+    contact_swapped = False
+    old_lines = sp.read_text(encoding="utf-8").splitlines()
+    old_commons_line = next((x for x in old_lines if x.startswith("## 5 Commons")), "## 5 Commons [?]")
+    if improved:
+        shutil.rmtree(target / "commons-raw", ignore_errors=True)
+        shutil.move(str(staging / "commons-raw"), str(target / "commons-raw"))
+        shutil.move(str(staging / "commons.tsv"), str(target / "commons.tsv"))
+        merged["commons"] = new["status"]
+        if ct.get("files"):
+            for f in target.glob("contact-*.jpg"):
+                f.unlink()
+            files = []
+            for f in sorted(staging.glob("contact-*.jpg")):
+                shutil.move(str(f), str(target / f.name))
+                files.append(str(target / f.name))
+            ct["files"] = files
+            merged["contact"] = ct["status"]
+            contact_swapped = True
+    stamp = now_str()
+    new_notes = list(log.notes)
+    out_l = []
+    for ln in old_lines:
+        if ln.startswith("STATUS:"):
+            continue
+        if improved and ln.startswith("## 5 Commons"):
+            ln = commons_line(new) + f"　（{stamp} 補抓）"
+        elif contact_swapped and ln.startswith("## 6 拼版"):
+            ln = contact_line(ct)
+        elif improved and (ln.startswith("- [commons]") or (contact_swapped and ln.startswith("- [contact]"))):
+            continue
+        out_l.append(ln)
+    if not any(x.startswith("## 備註") for x in out_l):
+        out_l.append("## 備註")
+    for n in new_notes:
+        out_l.append("- " + n[:200])
+    if not improved:
+        out_l.append(f"- [commons] {stamp} 補抓未改善（縮圖 200：原 {old_ok} → 補抓 {new_ok}），原輸出沒動")
+    items = {k: v for k, v in merged.items() if v != "SKIP"}
+    bad = [f"{k}={v}" for k, v in items.items() if v != "OK"]
+    out_l.append(f"STATUS: {overall(items)}" + (f"　失敗／部分項目：{', '.join(bad)}" if bad else ""))
+    sp.write_text("\n".join(out_l) + "\n", encoding="utf-8")
+    run["statuses"] = merged
+    if improved:
+        run.setdefault("results", {})["commons"] = {k: v for k, v in new.items() if k != "rows"}
+        if contact_swapped:
+            run["results"]["contact"] = ct
+        run["notes"] = [n for n in run.get("notes", []) if not n.startswith("[commons]") and not (contact_swapped and n.startswith("[contact]"))]
+    run["notes"] = (run.get("notes") or []) + log.notes
+    run.setdefault("backfills", []).append({"t": stamp, "improved": improved, "thumbs_ok_before": old_ok, "thumbs_ok_after": new_ok,
+                                            "commons_status": new.get("status"), "rate": new.get("rate"), "elapsed_s": round(time.time() - t0, 1)})
+    rp.write_text(json.dumps(run, ensure_ascii=False, indent=1, default=str), encoding="utf-8")
+    shutil.rmtree(staging, ignore_errors=True)
+    eff = {k: merged[k] for k in ("commons", "contact") if k in merged and merged[k] != "SKIP"}
+    print(f"# geo_collect {ctx['name']}（{ctx['county']}/{ctx['slug']}）--into 補抓 Commons　{stamp}　耗時 {time.time() - t0:.0f}s")
+    print(f"OUTDIR: {target}")
+    print((commons_line(new) + f"　（{stamp} 補抓）") if improved else (old_commons_line + f"　（{stamp} 補抓未改善：縮圖 200 原 {old_ok} → {new_ok}；放棄原因：{(new.get('rate') or {}).get('gave_up') or '無'}）"))
+    if ct.get("files") and contact_swapped:
+        print(contact_line(ct))
+    print(f"STATUS: {overall(eff)}" + (f"　失敗／部分項目：{', '.join(f'{k}={v}' for k, v in eff.items() if v != 'OK')}" if overall(eff) != "OK" else ""))
+    return EXIT[overall(eff)]
 
 
 # ───────────────────────── 主流程 ─────────────────────────
@@ -1239,7 +1450,18 @@ def main_run(a):
         return 2
     enabled = [i for i in ITEMS if (not only or i in only) and i not in skip]
     ts = datetime.now().strftime("%Y%m%d-%H%M")
-    outdir = Path(a.out).expanduser().resolve() / a.slug / f"{a.stage}-{ts}"
+    target = None
+    if a.into:
+        target = Path(a.into).expanduser().resolve()
+        if not (target / "SUMMARY.md").exists() or not (target / "run.json").exists():
+            print(f"ERROR --into {target} 不是 geo_collect 的輸出夾（缺 SUMMARY.md／run.json）", file=sys.stderr)
+            return 2
+        if not only or not set(enabled) <= {"commons", "contact"}:
+            print("ERROR --into 只能搭配 --only commons,contact（補抓不重跑其他項）", file=sys.stderr)
+            return 2
+        outdir = target / f"_commons-backfill-{ts}"       # 先在暫存夾跑；有改善才換進原夾
+    else:
+        outdir = Path(a.out).expanduser().resolve() / a.slug / f"{a.stage}-{ts}"
     outdir.mkdir(parents=True, exist_ok=True)
     try:
         gh = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "--short", "HEAD"], capture_output=True, text=True, timeout=10).stdout.strip() or "?"
@@ -1254,8 +1476,14 @@ def main_run(a):
            "script_hash": hashlib.sha256(Path(__file__).read_bytes()).hexdigest()[:12], "git": git,
            "sources_rel": str(sources.relative_to(ROOT)) if str(sources).startswith(str(ROOT)) else str(sources)}
     R, statuses = {}, {}
+    # Commons：全機共用的閘（跨行程鎖＋間隔＋429 冷卻）。牆鐘上限＝--deadline＋允許的等待，等 429 的時間不吃掉其他項的 --deadline
+    cdl = Deadline(a.deadline + a.commons_wait_total)
+    ctx["commons_dl"] = cdl
+    ctx["commons_gate"] = CommonsGate(cdl, max_single=a.commons_wait_single, max_total=a.commons_wait_total)
+    if target:
+        ctx["commons_reuse"] = load_commons_reuse(target)
     guard = lambda name, fn: _guard(name, fn, log)
-    with cf.ThreadPoolExecutor(max_workers=4) as ex:
+    with cf.ThreadPoolExecutor(max_workers=5) as ex:
         futs = {}
         if "boch" in enabled:
             futs["boch"] = ex.submit(guard("boch", lambda: run_boch(ctx)))
@@ -1265,14 +1493,19 @@ def main_run(a):
             futs["office"] = ex.submit(guard("office", lambda: run_office(ctx)))
         if "commons" in enabled:
             futs["commons"] = ex.submit(guard("commons", lambda: run_commons(ctx)))
+        if "kw" in enabled:        # kw 只等 office，不等 Commons（Commons 可能在等 429 冷卻，別拖住其他項）
+            def _kw():
+                off = futs["office"].result() if "office" in futs else None
+                return guard("kw", lambda: run_kw(ctx, off or {"status": "FAIL"}))()
+            futs["kw"] = ex.submit(_kw)
         for k, f in futs.items():
             R[k] = f.result()
-    if "kw" in enabled:
-        R["kw"] = guard("kw", lambda: run_kw(ctx, R.get("office") or {"status": "FAIL"}))()
     if "contact" in enabled:
         R["contact"] = guard("contact", lambda: run_contact(ctx, R.get("commons")))()
     for i in ITEMS:
         statuses[i] = (R[i] or {}).get("status", "FAIL") if i in R and R[i] else ("SKIP" if i not in enabled else "FAIL")
+    if target:
+        return finish_backfill(a, ctx, R, statuses, target, outdir, t0)
     summary = build_summary(ctx, R, statuses, time.time() - t0)
     (outdir / "SUMMARY.md").write_text(summary + "\n", encoding="utf-8")
     run = {"args": vars(a), "script_sha256_12": ctx["script_hash"], "git": git, "elapsed_s": round(time.time() - t0, 1),
@@ -1321,6 +1554,217 @@ _FIX_T6 = [
     ["　觀音區　", 77526.0, 87.9807, 881.2], ["※復興區　", 13296.0, 350.7775, 37.9],
     ["臺  中  市　", 2868465.0, 2214.8968, 1295.1], ["　中　區　", 18029.0, 0.8803, 20480.5],
 ]
+
+
+class _FakeClock:
+    """假時鐘：sleep 只把時間往前撥、不真等。"""
+    def __init__(self, t=1_000_000.0):
+        self.t, self.sleeps = t, []
+
+    def now(self):
+        return self.t
+
+    def sleep(self, x):
+        self.sleeps.append(round(x, 3))
+        self.t += x
+
+
+_GATE_CHILD = r"""
+import sys, time, importlib.util
+spec = importlib.util.spec_from_file_location("gc", sys.argv[1]); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+lock, logf, tag, n, gap = sys.argv[2], sys.argv[3], sys.argv[4], int(sys.argv[5]), float(sys.argv[6])
+def http(url, path, mt, head, hdr):
+    t0 = time.time(); time.sleep(0.04); t1 = time.time()
+    with open(logf, "a") as f:
+        f.write("%.4f %.4f %s\n" % (t0, t1, tag))
+    return 200, 0, ""
+g = m.CommonsGate(None, gap=gap, lock_path=lock, http=http)
+for i in range(n):
+    g.request("u", "/dev/null")
+"""
+
+
+def _fake_commons_world(state):
+    """替身 curl：只認 Commons API／縮圖網址。state 控制縮圖的 429：thumb_429={縮圖檔名: [Retry-After, ...]}（依序吃光才回 200）。"""
+    def fake_curl(url, out_path, max_time=40, extra=None, ua=None, head=False, dl=None, hdr=None):
+        state.setdefault("log", []).append(url)
+        q = parse_qs(urlparse(url).query)
+        if "upload.wikimedia.org" in url:
+            name = url.rsplit("/", 1)[-1]
+            seq = state.get("thumb_429", {}).get(name) or []
+            if seq:
+                ra = seq.pop(0)
+                if hdr:
+                    Path(hdr).write_text(f"HTTP/2 429 \r\nretry-after: {ra}\r\n\r\n")
+                return 429, 0, ""
+            Path(out_path).write_bytes(b"JPEG-" + name.encode())
+            state.setdefault("thumb_ok", []).append(name)
+            return 200, 0, ""
+        if state.get("api_429"):
+            ra = state["api_429"].pop(0)
+            if hdr:
+                Path(hdr).write_text(f"HTTP/2 429 \r\nretry-after: {ra}\r\n\r\n")
+            return 429, 0, ""
+        if q.get("list") == ["categorymembers"]:
+            body = {"query": {"categorymembers": [{"ns": 6, "title": f"File:T{i}.jpg"} for i in range(1, 5)]}}
+        elif q.get("list") == ["search"]:
+            body = {"query": {"search": []}}
+        elif q.get("prop") == ["imageinfo"]:
+            pages = {}
+            for i, t in enumerate(q["titles"][0].split("|")):
+                nm = t.replace("File:", "")
+                pages[str(i)] = {"title": t, "imageinfo": [{"url": f"https://upload.wikimedia.org/orig/{nm}", "thumburl": f"https://upload.wikimedia.org/thumb/{nm}",
+                                                           "width": 1200, "height": 800, "mime": "image/jpeg",
+                                                           "extmetadata": {"Artist": {"value": "A"}, "LicenseShortName": {"value": "CC BY 4.0"}}}]}
+            body = {"query": {"pages": pages}}
+        else:
+            body = {}
+        Path(out_path).write_text(json.dumps(body), encoding="utf-8")
+        return 200, 0, ""
+    return fake_curl
+
+
+def selftest_commons(check):
+    """Commons 閘（鎖、間隔、429 冷卻、PARTIAL、補抓）。全部用替身 HTTP 與假時鐘，不連網、不真等。"""
+    tmp = Path(tempfile.mkdtemp(prefix="geo_collect_commons_selftest_"))
+    try:
+        lock = tmp / "lock"
+
+        def gate(clk, calls, resp, **kw):
+            def http(url, path, mt, head, hdr):
+                calls.append(clk.now())
+                r = resp.pop(0) if resp else 200
+                if r == 200:
+                    return 200, 0, ""
+                Path(hdr).write_text(f"HTTP/2 429 \r\nretry-after: {r}\r\n\r\n")
+                return 429, 0, ""
+            return CommonsGate(None, gap=kw.pop("gap", 3.1), lock_path=kw.pop("lock", lock), sleep=clk.sleep, clock=clk.now, http=http, **kw)
+
+        # 1) 429（Retry-After 600）→ 冷卻 → 從同一個請求接著做、成功
+        lock.unlink(missing_ok=True)
+        clk, calls = _FakeClock(), []
+        g = gate(clk, calls, [600])
+        code = g.request("u", tmp / "o")[0]
+        check("閘1 429 後等 Retry-After＋1 再從同一請求接著做→200", (code, len(calls), 601.0 in clk.sleeps, g.hits, g.gave_up, round(g.waited)), (200, 2, True, 1, "", 601))
+        # 2) 單次 Retry-After 超過上限→放棄；之後不再發請求
+        lock.unlink(missing_ok=True)
+        clk, calls = _FakeClock(), []
+        g = gate(clk, calls, [2000])
+        code = g.request("u", tmp / "o")[0]
+        code2 = g.request("u", tmp / "o")[0]
+        check("閘2 單次上限（900）：Retry-After 2000→放棄、沒有真的去等、之後請求不再發", (code, code2, len(calls), bool(g.gave_up), 2001.0 in clk.sleeps), (-429, -429, 1, True, False))
+        # 3) 累計上限：三次 600（每次 601）→前兩次等、第三次超過 1800 放棄
+        lock.unlink(missing_ok=True)
+        clk, calls = _FakeClock(), []
+        g = gate(clk, calls, [600, 600, 600])
+        code = g.request("u", tmp / "o")[0]
+        check("閘3 累計上限（1800）：等兩次（1202s）後第三次放棄", (code, round(g.waited), g.hits, "累計" in g.gave_up), (-429, 1202, 3, True))
+        # 4) 請求間隔：連續請求至少相隔 gap
+        lock.unlink(missing_ok=True)
+        clk, calls = _FakeClock(), []
+        g = gate(clk, calls, [])
+        for _ in range(4):
+            g.request("u", tmp / "o")
+        check("閘4 連續請求間隔 ≥3.1 秒", all(b - a >= 3.1 - 1e-6 for a, b in zip(calls, calls[1:])), True)
+        # 5) 冷卻跨行程共用：另一個行程（同鎖檔）留下冷卻 50 秒→這個閘先等到冷卻結束才發請求
+        lock.unlink(missing_ok=True)
+        clk, calls = _FakeClock(), []
+        lock.write_text(json.dumps({"last": clk.now(), "until": clk.now() + 50}))
+        g = gate(clk, calls, [])
+        code = g.request("u", tmp / "o")[0]
+        check("閘5 別的行程留下的冷卻：等完才發（不去撞）", (code, calls[0] >= 1_000_050.0, g.hits), (200, True, 0))
+        # 6) 兩個真行程同時打：請求在時間上不重疊、間隔 ≥ gap；對照組（各用各的鎖）會重疊（證明這個測法抓得到）
+        script = Path(__file__).resolve()
+
+        def two_procs(tag, lock_a, lock_b, gap, n):
+            logf = tmp / f"{tag}.log"
+            logf.unlink(missing_ok=True)
+            ps = [subprocess.Popen([sys.executable, "-c", _GATE_CHILD, str(script), str(lk), str(logf), t, str(n), str(gap)], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+                  for t, lk in (("A", lock_a), ("B", lock_b))]
+            errs = [pp.communicate(timeout=120)[1].decode()[-200:] for pp in ps]
+            rows = sorted((float(x.split()[0]), float(x.split()[1]), x.split()[2]) for x in logf.read_text().splitlines()) if logf.exists() else []
+            return rows, errs
+        rows, errs = two_procs("locked", tmp / "shared.lock", tmp / "shared.lock", 0.2, 5)
+        overlap = sum(1 for a, b in zip(rows, rows[1:]) if b[0] < a[1])
+        check("閘6 兩個行程共用鎖：10 個請求都發出、彼此不重疊、間隔 ≥ gap", (len(rows), overlap, all(b[0] - a[0] >= 0.2 - 0.02 for a, b in zip(rows, rows[1:])), {r[2] for r in rows}), (10, 0, True, {"A", "B"}), )
+        rows, errs = two_procs("unlocked", tmp / "x.lock", tmp / "y.lock", 0.0, 8)
+        overlap2 = sum(1 for a, b in zip(rows, rows[1:]) if b[0] < a[1])
+        check("閘6 對照：各用各的鎖（＝沒有跨行程鎖）時請求會重疊（測法抓得到）", overlap2 > 0, True)
+        # 7) 沒有鎖檔可用（目錄不存在）：退回行程內限流、不崩、記 lock_error
+        clk, calls = _FakeClock(), []
+        g = gate(clk, calls, [5], lock=tmp / "no_such_dir" / "lock")
+        code = g.request("u", tmp / "o")[0]
+        check("閘7 鎖檔不可用：退回行程內（仍會依 Retry-After 等）、記 lock_error", (code, bool(g.lock_error), g.hits), (200, True, 1))
+
+        # 8) 整條 main_run（--only commons）：429 等完續做／超過上限 PARTIAL／補抓套回
+        import io
+        import types
+        sy = tmp / "src.yaml"
+        sy.write_text(yaml.safe_dump({"city_name": "測試市", "districts": {"tst": {"name": "測試區", "commons_categories": ["Category:Test"]}}}, allow_unicode=True), encoding="utf-8")
+        real_curl, real_time, real_sleep, real_lock, real_gap = curl, time.time, time.sleep, COMMONS_LOCK, COMMONS_GAP
+        warp = [0.0]
+        slept = []
+
+        def fsleep(x):
+            slept.append(x)
+            warp[0] += x
+
+        def run_main(state, out, only="commons", into=None, single=900, total=1800):
+            globals()["curl"] = _fake_commons_world(state)
+            a = types.SimpleNamespace(sources=str(sy), county="x", slug="tst", name="測試區", stage="prep", out=str(out), skip=None, only=only, deadline=1500,
+                                      cache_from=None, drop_thumbs=False, commons_wait_single=single, commons_wait_total=total, into=into)
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                rc = main_run(a)
+            return rc, buf.getvalue()
+        try:
+            time.time = lambda: real_time() + warp[0]
+            time.sleep = fsleep
+            globals()["COMMONS_LOCK"] = str(tmp / "world.lock")
+            globals()["COMMONS_GAP"] = 0.0
+            # 8a 縮圖 #2 吃 429（600）→ 等 601 秒 → 從同一請求接著做、全部完成
+            st = {"thumb_429": {"T2.jpg": [600]}}
+            rc, txt = run_main(st, tmp / "o1")
+            d1 = next((tmp / "o1" / "tst").glob("prep-*"))
+            n_t2 = sum(1 for u in st["log"] if u.endswith("/T2.jpg"))
+            check("閘8a main_run：429 等完接著做→STATUS OK、退出碼 0、T2 縮圖請求兩次、四張都下載", (rc, "429 1 次" in txt, 601 in slept, n_t2, len(st["thumb_ok"])), (0, True, True, 2, 4))
+            # 8b 縮圖 #3 吃 429（600）、首跑用短上限（60/120，run_batch 首跑的設定）→ 放棄、PARTIAL、之後的縮圖不再請求
+            slept.clear()
+            st = {"thumb_429": {"T3.jpg": [600]}}
+            rc, txt = run_main(st, tmp / "o2", single=60, total=120)
+            d2 = next((tmp / "o2" / "tst").glob("prep-*"))
+            tsv = (d2 / "commons.tsv").read_text(encoding="utf-8").splitlines()
+            heads = [ln.split("\t")[9] for ln in tsv[1:]]
+            check("閘8b main_run：超過上限→PARTIAL（退出碼 10）、前兩張 200、之後記 -429 且不再請求、沒有去等 601 秒", (rc, heads, any(u.endswith("/T4.jpg") for u in st["log"]), 601 in slept, "放棄" in txt), (10, ["200", "200", "-429", "-429"], False, False, True))
+            before = (d2 / "commons.tsv").read_bytes()
+            # 8c 補抓但立刻又被冷卻擋（鎖檔裡的冷卻 600 秒 > 單次上限 60）：沒有改善→原夾不動、只記一筆
+            st = {}
+            rc, txt = run_main(st, tmp / "o2", only="commons", into=str(d2), single=60, total=120)
+            check("閘8c 補抓被冷卻擋：未改善→原 commons.tsv 沒動、SUMMARY 記一筆、暫存夾已清、退出碼 10", (rc, (d2 / "commons.tsv").read_bytes() == before, "補抓未改善" in (d2 / "SUMMARY.md").read_text(encoding="utf-8"),
+                  not list(d2.glob("_commons-backfill-*")), "STATUS: PARTIAL" in txt), (10, True, True, True, True))
+            # 8d 冷卻過了（時間往後撥）→ 補抓：只補缺的兩張（沿用前兩張）、改善、套回原夾、STATUS OK
+            warp[0] += 700
+            st = {}
+            rc, txt = run_main(st, tmp / "o2", only="commons", into=str(d2))
+            thumbs_req = [u.rsplit("/", 1)[-1] for u in st["log"] if "upload.wikimedia.org" in u]
+            sm = (d2 / "SUMMARY.md").read_text(encoding="utf-8")
+            run = json.loads((d2 / "run.json").read_text(encoding="utf-8"))
+            heads = [ln.split("\t")[9] for ln in (d2 / "commons.tsv").read_text(encoding="utf-8").splitlines()[1:]]
+            check("閘8d 補抓成功：只請求缺的兩張縮圖、套回原夾（tsv 四張 200、SUMMARY 5 號行 OK、STATUS OK、run.json 有 backfills）、退出碼 0",
+                  (rc, sorted(thumbs_req), heads, "## 5 Commons [OK]" in sm, "STATUS: OK" in sm, len(run.get("backfills", [])), run["statuses"]["commons"]),
+                  (0, ["T3.jpg", "T4.jpg"], ["200"] * 4, True, True, 2, "OK"))
+            check("閘8d 補抓後縮圖檔四張都在原夾", len(list((d2 / "commons-raw" / "thumbs").glob("*.jpg"))), 4)
+            # 8e API 階段吃 429（600）：等完從同一個 API 請求接著做→成功
+            st = {"api_429": [600]}
+            slept.clear()
+            rc, txt = run_main(st, tmp / "o3")
+            check("閘8e main_run：API 請求吃 429 一樣等完接著做→OK", (rc, 601 in slept), (0, True))
+        finally:
+            time.time, time.sleep = real_time, real_sleep
+            globals()["curl"] = real_curl
+            globals()["COMMONS_LOCK"], globals()["COMMONS_GAP"] = real_lock, real_gap
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
 
 
 def selftest():
@@ -1435,10 +1879,7 @@ def selftest():
         check("Retry-After 缺省", retry_after(hp.with_name("none.txt"), default=42), 42)
     finally:
         shutil.rmtree(hp.parent, ignore_errors=True)
-    rl = RateLimit()
-    check("限流前不封鎖", rl.blocked(), False)
-    rl.note(600)
-    check("限流後封鎖", rl.blocked(), True)
+    selftest_commons(check)
 
     # 狀態與退出碼
     check("overall OK", overall({"a": "OK", "b": "OK"}), "OK")
@@ -1469,11 +1910,14 @@ def main():
     ap.add_argument("--deadline", type=int, default=1500)
     ap.add_argument("--cache-from", action="append")
     ap.add_argument("--drop-thumbs", action="store_true", help="跑完刪 commons-raw/thumbs（省空間）")
+    ap.add_argument("--commons-wait-single", type=int, default=COMMONS_WAIT_SINGLE_S, help="Commons 單次 429 最長願意等的秒數（預設 %(default)s；超過就放棄該項記 PARTIAL）")
+    ap.add_argument("--commons-wait-total", type=int, default=COMMONS_WAIT_TOTAL_S, help="Commons 一次執行累計最長等待秒數（預設 %(default)s）")
+    ap.add_argument("--into", help="補抓：既有輸出夾（含 SUMMARY.md／run.json）。只重跑 --only commons,contact、沿用已抓到的縮圖，有改善才換進該夾並改寫 SUMMARY／run.json")
     ap.add_argument("--selftest", action="store_true")
     a = ap.parse_args()
     if a.selftest:
         return selftest()
-    for k in ("county", "slug", "name", "stage", "out"):
+    for k in ("county", "slug", "name", "stage") + (() if a.into else ("out",)):
         if not getattr(a, k):
             ap.error(f"--{k} 必填")
     return main_run(a)

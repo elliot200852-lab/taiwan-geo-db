@@ -11,6 +11,7 @@
     .venv/bin/python3 scripts/run_batch.py --batch <work>/batch.yaml --dry-run        # 只印階段計畫與每階段的 claude -p 指令
     .venv/bin/python3 scripts/run_batch.py --batch <work>/batch.yaml --fake-model <夾> # 假模型：不呼叫 claude、不 commit／push、build 在暫存樹
     .venv/bin/python3 scripts/run_batch.py --make-fixture <夾>                        # 用 repo 現有頁產生一套假回應夾（測試用）
+    .venv/bin/python3 scripts/run_batch.py --batch <batch.yaml> --retry-nr           # 人決定才加：NEEDS_REVIEW 區從卡住的階段重設為 PENDING、quarantine 的檔搬回原位（搬不回＝報錯不動；已 commit 或整批作廢的批拒絕）後再跑
     .venv/bin/python3 scripts/run_batch.py --find-next                               # 找下一批：掃 _workspace/geo-*-b*/batch.yaml，印路徑／批號／區名；已完成的批依 pending_batches 寫下一批；沒有＝退出碼 50
     .venv/bin/python3 scripts/run_batch.py --batch <work>/batch.yaml --wait           # 只讀：阻塞到該批 run.lock 消失（牆鐘上限 --wait-cap-s，預設 12 小時），印 SUMMARY 開頭與退出碼；逾時＝退出碼 60（批次仍在跑，不是失敗）
     .venv/bin/python3 scripts/run_batch.py --selftest
@@ -95,6 +96,14 @@ EXIT_INT = 130          # 收到 SIGTERM／SIGINT：在途模型呼叫已終止�
 # 收尾有問題（已 commit 但 push／CI／驗圖／commit 後樹不乾淨）＝30；整批作廢（腳本被動過、共用檔基準被別的 commit 改、commit 失敗）＝40
 AFTER_STATES = ("DIRTY_AFTER_COMMIT", "PUSH_FAILED", "CI_RED", "VERIFY_RED")
 ABORT_STATES = ("SCRIPTS_TAMPERED", "BASE_MOVED", "COMMIT_FAILED", "SHARED_MISMATCH")
+
+# Commons 影像候選的 429 處置（geo_collect 負責「等」：跨行程鎖＋間隔＋Retry-After 冷卻；這裡負責「何時補」。全文見 docs/BATCH-RUNBOOK.md〈Commons 429〉）
+COMMONS_FIRST_PASS_WAIT = (60, 120)   # collect 首跑傳給 geo_collect 的（單次, 累計）等待秒數：只等短的；長 Retry-After（常見 600）就放棄記 PARTIAL，
+                                      # 好讓同區其他項與紅隊、slots 先走，Commons 留到寫作前補（此時冷卻多半已過）。geo_collect 預設是 900／1800
+COMMONS_BACKFILL_WAIT = (900, 1800)   # 補抓的（單次, 累計）等待上限＝geo_collect 的 COMMONS_WAIT_SINGLE_S／TOTAL_S（單次 ≤15 分：站方 Retry-After 實測約 600；累計 ≤30 分：再久就不是限流而是被封，等下去沒意義）；明傳而不靠預設，兩邊改了才不會悄悄走樣
+COMMONS_BACKFILL_MAX = 2              # 每區自動補抓的累計次數上限（記在台帳 commons_backfill.attempts；同一次執行每區只補一次）
+COMMONS_BACKFILL_DEADLINE_S = 600     # 補抓時給 geo_collect 的 --deadline（Commons 牆鐘上限＝這個＋累計等待 1800）
+COMMONS_BACKFILL_TIMEOUT_S = 3000     # 補抓一次的外層逾時：600＋1800 的等待＋餘裕（須 > DEADLINE＋累計等待）
 
 # 步數＝規格 §6-1（實測最大請求數×約 3 倍）；牆鐘＝寫作 180、其餘 120 分鐘（批 5 實測耗時×3，最低 60）
 DEFAULTS = {
@@ -365,6 +374,58 @@ class Ledger:
             self.save()
 
 
+# 真腳本會印在 stderr 的固定行（假模式替身要照印，runner 把 stderr 串在 stdout 後面，解析要能容忍）：
+GWS_STDERR = "Using keyring backend: keyring\n"                  # gws（取樣 2026-12-05，samples gws_get.err）
+CHECK_IMAGES_STDERR = "逐張連線驗圖（{n} 張）…\n"                 # towns_status.py:332（--check-images 時）
+
+
+# ---- 外部指令輸出的解析（正式模式與契約自測共用同一份；真輸出樣本見 selftest「C」情境）-------------
+def parse_collect_outdir(text):
+    """geo_collect.py 的 stdout 第 2 行「OUTDIR: <路徑>」（冒號＋空白；其檔頭說明舊寫 OUTDIR=，兩種都收）→ 路徑，沒有回 None。"""
+    m = re.search(r"(?m)^OUTDIR[=:]\s*(\S+)", text)
+    return m.group(1) if m else None
+
+
+def parse_collect_commons(text):
+    """geo_collect 摘要的「## 5 Commons [OK|PARTIAL|FAIL|SKIP]」→ 狀態字串，沒有回 None。補抓（--into）的輸出也印這一行（有改善＝新結果，沒改善＝原夾的有效狀態）。"""
+    m = re.search(r"(?m)^## 5 Commons \[(\w+)\]", text)
+    return m.group(1) if m else None
+
+
+def parse_commons_usable(text):
+    """同一行的「可用 N」→ int，沒有回 None。"""
+    m = re.search(r"(?m)^## 5 Commons \[\w+\].*?可用 (\d+)", text)
+    return int(m.group(1)) if m else None
+
+
+def parse_push_result(out):
+    """push-and-watch.sh 結尾「RESULT=<success|failed|run_not_found|auth_failed|timeout|push_failed> run=… repo=…」→ 最後一個 RESULT 值，沒有回 None。"""
+    m = re.findall(r"RESULT=(\w+)", out)
+    return m[-1] if m else None
+
+
+def gate_skip_rules(gate_text):
+    """page_gate 的 gate.md 規則總表（`| G15 | 依據 | 檢查 | FAIL | REVIEW | SKIP |`）→ SKIP 欄 >0 的規則 id 集合。"""
+    skipped = set()
+    for ln in gate_text.splitlines():
+        m = re.match(r"\|\s*(G\d+)\s*\|.*\|\s*(\d+)\s*\|\s*$", ln)
+        if m and int(m.group(2)) > 0:
+            skipped.add(m.group(1))
+    return skipped
+
+
+def gate_facts(gate_text):
+    """page_gate 的 gate.md 摘要行 → {chars, teach, fact_gate}（沒抓到的給 "?"）。"""
+    f = {}
+    m = re.search(r"body_chars=(\d+)", gate_text)
+    f["chars"] = m.group(1) if m else "?"
+    m = re.search(r"＝([\d.]+)%", gate_text)
+    f["teach"] = (m.group(1) + "%") if m else "?"
+    m = re.search(r"fact_gate：(.{0,60})", gate_text)
+    f["fact_gate"] = re.split(r"[（(]", m.group(1))[0].replace("機械閘通過：", "").strip() if m else "?"
+    return f
+
+
 # ============================================================================ 驅動
 class Batch:
     def __init__(self, args):
@@ -379,6 +440,7 @@ class Batch:
         self.py = str(PY_REPO if PY_REPO.exists() else sys.executable)
         self.run_id = uuid.uuid4().hex[:8]
         self.lock_ = threading.RLock()
+        self.bf_done = set()          # 本次執行已補抓過 Commons 的區（每區每次執行最多補一次）
         self._hook_n = {}
         self.tree_mu = threading.RLock()  # 樹狀態（git status／還原／封存）一次一個
         self.inflight = {}                # 在途的模型呼叫（歸屬用）
@@ -478,7 +540,27 @@ class Batch:
             out = Path(argv[argv.index("--out") + 1]) / slug / f"{stage}-fake"
             out.mkdir(parents=True, exist_ok=True)
             (out / "SUMMARY.md").write_text("# fake collect\nSTATUS: OK fake\n", encoding="utf-8")
-            return 0, f"OUTDIR={out}\nSTATUS: OK fake\n"
+            # 契約：首跑要帶 Commons 短等待上限（沒帶＝s_collect 悄悄退回舊行為，這裡就讓 collect 失敗）
+            if "--commons-wait-single" not in argv or "--commons-wait-total" not in argv:
+                return 2, "[fake] ERROR collect 沒帶 --commons-wait-single／--commons-wait-total"
+            cs = (self.beh().get("commons_first") or {}).get(slug, "OK")
+            (out / "run.json").write_text(json.dumps({"statuses": {"commons": cs}}), encoding="utf-8")
+            # 照 geo_collect 真實 stdout：第 1 行「# geo_collect <區名>（<縣>/<slug>）stage=… 耗時 …」、第 2 行「OUTDIR: <路徑>」（冒號）、
+            # 「## 5 Commons [狀態]　候選…、可用…」（2026-12-05 真跑的字樣）、最後一行 STATUS
+            return (0 if cs == "OK" else 10), (f"# geo_collect {slug}（{self.county}/{slug}）stage={stage}　fake　耗時 0s\nOUTDIR: {out}\n## 1 BOCH [OK]　fake\n"
+                                              f"## 5 Commons [{cs}]　候選 30、可用 27（縮圖 GET 200＋有作者授權＋未被他頁用＋寬≥800）、API 7 次、失敗 0（commons.tsv）\n"
+                                              f"STATUS: {'OK' if cs == 'OK' else 'PARTIAL'} fake\n")
+        if tag == "collect_commons":
+            slug = argv[argv.index("--slug") + 1]
+            into = argv[argv.index("--into") + 1] if "--into" in argv else ""
+            if "--only" not in argv or argv[argv.index("--only") + 1] != "commons,contact" or not into or not Path(into).is_dir():
+                return 2, "[fake] ERROR 補抓要 --only commons,contact --into <既有夾>"
+            with open(self.W / "stub-calls.log", "a", encoding="utf-8") as f:
+                f.write(f"collect_commons {slug} page={int((self.tree / 'content' / self.county / f'{slug}.md').exists())}\n")
+            cs = (self.beh().get("commons_backfill") or {}).get(slug, "OK")
+            return {"OK": 0, "PARTIAL": 10}.get(cs, 20), (f"# geo_collect {slug}（{self.county}/{slug}）--into 補抓 Commons　fake\nOUTDIR: {into}\n"
+                                                        f"## 5 Commons [{cs}]　候選 30、可用 {27 if cs == 'OK' else 11}（縮圖 GET 200＋有作者授權＋未被他頁用＋寬≥800）、API 7 次、失敗 0（commons.tsv）\n"
+                                                        f"STATUS: {'OK' if cs == 'OK' else cs}\n")
         if tag == "hero_gen":
             p = t / "site" / "img" / "hero"
             p.mkdir(parents=True, exist_ok=True)
@@ -499,18 +581,24 @@ class Batch:
             return 0, f"新建的子夾：\n  · {did}  FAKEFID-{did}  → 無直接授權（應為繼承自根夾）\n"
         if tag == "gws_get":
             fid = json.loads(argv[argv.index("--params") + 1])["fileId"]
-            return 0, json.dumps({"id": fid, "name": fid.replace("FAKEFID-", ""), "trashed": False, "parents": [root]})
+            return 0, json.dumps({"id": fid, "name": fid.replace("FAKEFID-", ""), "trashed": False, "parents": [root]}, indent=2) + "\n" + GWS_STDERR   # 真 gws：stdout 純 JSON、stderr 印 keyring 行，runner 串接成 stdout＋stderr
         if tag == "gws_list":
             q = json.loads(argv[argv.index("--params") + 1])["q"]
             nm = re.search(r"name = '([^']+)'", q).group(1)
-            return 0, json.dumps({"files": [{"id": f"FAKEFID-{nm}", "name": nm}]})
+            return 0, json.dumps({"files": [{"id": f"FAKEFID-{nm}", "name": nm}]}, indent=2) + "\n" + GWS_STDERR
         if tag == "source_titles":
             return 0, "fake: 不連網"
         if tag == "check_images":
             inj = self.beh().get("check_images_out") if self.led.stage(None, "commit")["state"] == DONE else None   # 測試用（只在 commit 之後，即 push 後的驗證那一次）：指定 towns_status --check-images --json 的輸出（驗證 run_batch 自己解析、不靠 rc）
             if inj:
-                return 0, inj if isinstance(inj, str) else json.dumps(inj, ensure_ascii=False)
-            return self.sh_real("check_images", [a for a in argv if a != "--check-images"])
+                return 0, (inj if isinstance(inj, str) else json.dumps(inj, ensure_ascii=False, indent=2)) + "\n" + CHECK_IMAGES_STDERR.format(n=0)
+            # 不連網：跑真的 towns_status（不帶 --check-images），再補上真 --check-images 在 stderr 印的那一行（runner 串接在 stdout 後面）
+            rc, out = self.sh_real("check_images", [a for a in argv if a != "--check-images"])
+            try:
+                n = sum(int(u.get("images") or 0) for u in chain_run.towns_units(out).values())
+            except Exception:
+                n = 0
+            return rc, out + CHECK_IMAGES_STDERR.format(n=n)
         if tag in ("push", "verify_live", "git_fetch", "preflight_sh") and not self.real_git:
             return 0, f"[fake] {tag} 略過"
         if (tag == "push" and not self.ovr("push_script")) or (tag == "preflight_sh" and not self.ovr("preflight_script")):
@@ -536,6 +624,8 @@ class Batch:
     def model_env(self, slug, skey, attempt, extra=None):
         e = {k: v for k, v in os.environ.items() if k not in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")}
         e["LINE_CHAT_CHANNEL"] = "geo-batch"
+        e.setdefault("BASH_DEFAULT_TIMEOUT_MS", "900000")    # 模型自己跑 geo_collect 實測 80–330 秒（BOCH 慢的時候），Bash 預設 120 秒會被切斷、模型重跑反而多打一輪
+        e.setdefault("BASH_MAX_TIMEOUT_MS", "1200000")
         if self.fake:
             e.update(RB_FAKE_DIR=str(self.fake_dir), RB_SLUG=slug or "_batch", RB_STAGE=skey, RB_ATTEMPT=str(attempt), RB_TREE=str(self.tree),
                      RB_WORK=str(self.W), RB_SLUGS=",".join(self.slugs), RB_COUNTY=self.county, RB_TODOS=",".join((extra or {}).get("todos", [])), RB_BRIEFS=",".join((extra or {}).get("briefs", [])),
@@ -749,6 +839,17 @@ class Batch:
         with self.tree_mu:                                       # 與並行階段的越界檢查互斥（搬到一半不准被封存比對看到）
             return self._quarantine(slug)
 
+    def quarantine_cands(self, slug):
+        """隔離會動的檔：[(原位, quarantine 裡的位置)]。隔離與 --retry-nr 的搬回共用這一份，兩邊才不會對不上。"""
+        q = self.W / "quarantine" / slug
+        pid = self.pid(slug)
+        out = []
+        for p in (self.tree / "content" / self.county / f"{slug}.md", self.W / f"{slug}-factmap.txt", self.tree / "site" / "img" / pid,
+                  self.tree / "site" / "img" / "hero" / f"{pid}.webp", self.tree / "site" / "pages" / f"{pid}.html"):
+            base = self.tree if str(p).startswith(str(self.tree)) else self.W
+            out.append((p, q / p.relative_to(base)))
+        return out
+
     def _quarantine(self, slug):
         d = self.led.dist(slug)
         if d.get("quarantined"):
@@ -758,12 +859,8 @@ class Batch:
         moved = []
         for k in self.own_files(slug):                           # 封存也丟掉：隔離後的檔不准被封存比對「還原」回樹裡
             (self.W / "seal" / f"{k}-{slug}").unlink(missing_ok=True)
-        cands = [self.tree / "content" / self.county / f"{slug}.md", self.W / f"{slug}-factmap.txt", self.tree / "site" / "img" / pid,
-                 self.tree / "site" / "img" / "hero" / f"{pid}.webp", self.tree / "site" / "pages" / f"{pid}.html"]
-        for p in cands:
+        for p, dst in self.quarantine_cands(slug):
             if p.exists():
-                base = self.tree if str(p).startswith(str(self.tree)) else self.W
-                dst = q / p.relative_to(base)
                 dst.parent.mkdir(parents=True, exist_ok=True)
                 if p.is_dir():
                     shutil.copytree(p, dst, dirs_exist_ok=True)
@@ -783,6 +880,76 @@ class Batch:
     def tracked(self, p):
         r = run_proc(["git", "ls-files", "--error-unmatch", str(p)], self.tree, 30)
         return r.rc == 0
+
+    def retry_nr(self):
+        """--retry-nr（由人決定才加；對話不自行重跑）：把 NEEDS_REVIEW 的區從「卡住的那個階段」重設為 PENDING，quarantine 裡該區的檔搬回原位。
+        兩段式：先全部檢查（任何一區不能安全重設、或任何一個檔搬不回＝整個報錯、什麼都不動），都過了才動。回 (ok, 訊息)。"""
+        led = self.led.d
+        nrs = [x for x in self.slugs if self.led.dist(x)["state"] == NR]
+        if not nrs:
+            return False, "沒有 NEEDS_REVIEW 的區，--retry-nr 沒有東西可重設"
+        if led.get("end_state") in AFTER_STATES + ABORT_STATES or self.led.stage(None, "commit")["state"] == DONE:
+            return False, f"本批收尾狀態 {led.get('end_state') or '已 commit'}：已 commit 或整批作廢，不適用 --retry-nr（先讀 SUMMARY.md、人工處理）"
+        plan, problems = [], []
+        for sl in nrs:
+            d = self.led.dist(sl)
+            ns = d.get("nr_stage")
+            if not (ns and isinstance(d.get(ns), dict) and d[ns].get("state") == NR):
+                problems.append(f"{sl}：卡住的階段 {ns!r} 不是這區自己的階段紀錄（整批作廢或批級階段），不能自動重設，需人工")
+                continue
+            moves = []
+            qroot = self.W / "quarantine" / sl
+            for p, dst in self.quarantine_cands(sl):
+                if not dst.exists():
+                    continue
+                if p.exists():
+                    if p.is_dir():
+                        if any(p.iterdir()):
+                            problems.append(f"{sl}：原位 {p} 已有內容，搬不回（quarantine 副本在 {dst}）")
+                            continue
+                    elif dst.is_file() and p.read_bytes() == dst.read_bytes():
+                        pass
+                    elif self.git and self.tracked(p) and run_proc(["git", "diff", "--quiet", "HEAD", "--", str(p)], self.tree, 30).rc == 0:
+                        pass                                       # 已追蹤、與 HEAD 相同（隔離時 checkout 還原的）→ 可以用隔離前的版本蓋回去
+                    else:
+                        problems.append(f"{sl}：原位 {p} 已存在且內容不同，搬不回（quarantine 副本在 {dst}）")
+                        continue
+                moves.append((dst, p))
+            known = {str(dst) for _, dst in self.quarantine_cands(sl)}
+            stray = [str(x) for x in (d.get("quarantined") or []) if str(x) not in known]
+            if stray:
+                problems.append(f"{sl}：台帳記的隔離檔 {stray[:3]} 不在已知位置，搬不回")
+                continue
+            lost = [x for x in (d.get("quarantined") or []) if not Path(x).exists()]
+            if lost:
+                problems.append(f"{sl}：台帳記的隔離檔已不在 {lost[:3]}，搬不回")
+                continue
+            plan.append((sl, ns, moves, qroot))
+        if problems:
+            return False, "--retry-nr 不執行（什麼都沒動）：" + "；".join(problems)
+        for sl, ns, moves, qroot in plan:
+            for dst, p in moves:
+                p.parent.mkdir(parents=True, exist_ok=True)
+                if p.is_dir():
+                    p.rmdir()
+                shutil.move(str(dst), str(p))
+            for dp, _dn, _fn in sorted(os.walk(qroot), reverse=True):      # 搬完留下的空夾順手收掉（有東西的夾 rmdir 會失敗、略過）
+                try:
+                    Path(dp).rmdir()
+                except OSError:
+                    pass
+            with self.led.lock:
+                d = self.led.dist(sl)
+                d.setdefault("retry_nr", []).append({"t": now(), "stage": ns, "reason": str(d.get("nr_reason") or "")[:200]})
+                d["state"] = "ACTIVE"
+                for k in ("nr_stage", "nr_reason", "quarantined"):
+                    d.pop(k, None)
+                self.led.save()
+            self.led.update(sl, ns, state=PENDING, attempts=0, error=None, session_ids=[])
+            self.event(sl, ns, "retry_nr")
+            self.log(f"  --retry-nr：{sl} 從 {ns} 重設為 PENDING（搬回 {len(moves)} 項）")
+        self.led.note("--retry-nr：" + "、".join(f"{sl}@{ns}" for sl, ns, _, _ in plan))
+        return True, "；".join(f"{sl}@{ns}" for sl, ns, _, _ in plan)
 
     # ---- 樹狀態：快照、越界還原、腳本被動檢查、離場整理 ------------------------------------
     # 設計：模型對工作夾有寫入權、對 repo 的工具白名單擋不住 `sed -n … ; …` 這類串接，所以「模型只准寫本階段的輸出檔」
@@ -1163,11 +1330,7 @@ class Batch:
         if rc == 0:
             return True, str(out)
         if rc == 3 and out.exists():
-            skipped = set()
-            for ln in out.read_text(encoding="utf-8").splitlines():
-                m = re.match(r"\|\s*(G\d+)\s*\|.*\|\s*(\d+)\s*\|\s*$", ln)
-                if m and int(m.group(2)) > 0:
-                    skipped.add(m.group(1))
+            skipped = gate_skip_rules(out.read_text(encoding="utf-8"))
             if skipped <= {"G15"}:
                 return True, str(out)
             return False, f"{out}（SKIP 含 G15 以外的規則：{sorted(skipped)}）"
@@ -1178,12 +1341,7 @@ class Batch:
         g = self.W / "gate" / f"{slug}.md"
         if g.exists():
             t = g.read_text(encoding="utf-8")
-            m = re.search(r"body_chars=(\d+)", t)
-            f["chars"] = m.group(1) if m else "?"
-            m = re.search(r"＝([\d.]+)%", t)
-            f["teach"] = (m.group(1) + "%") if m else "?"
-            m = re.search(r"fact_gate：(.{0,60})", t)
-            f["fact_gate"] = re.split(r"[（(]", m.group(1))[0].replace("機械閘通過：", "").strip() if m else "?"
+            f.update(gate_facts(t))
         c = self.W / f"{slug}-check.md"
         if c.exists():
             m = COUNTS_RE.search(c.read_text(encoding="utf-8"))
@@ -1193,10 +1351,9 @@ class Batch:
             f[k] = v or "?"
         try:
             rc, out = self.sh_real("ts", [self.py, "scripts/towns_status.py", self.county, "--json"])
-            for cty in json.loads(out[out.index("["):]):
-                for u in cty.get("units", []):
-                    if u["id"] == self.pid(slug):
-                        f["images"], f["sources"] = u.get("images", "?"), u.get("sources", "?")
+            u = chain_run.towns_units(out).get(self.pid(slug))
+            if u:
+                f["images"], f["sources"] = u.get("images", "?"), u.get("sources", "?")
         except Exception:
             pass
         return f
@@ -1333,7 +1490,7 @@ class Batch:
                 problems.append(f"git 不乾淨（{len(dirty)} 項；先 commit 或整理）：{dirty[:3]}")
         rc, out = self.sh("towns_status", [self.py, "scripts/towns_status.py", self.county, "--json"], timeout=300)
         try:
-            done = sum(1 for c in json.loads(out[out.index("["):]) for u in c.get("units", []) if u.get("done"))
+            done = sum(1 for u in chain_run.towns_units(out).values() if u.get("done"))
         except Exception:
             done = None
         if done != self.B.done_before:
@@ -1569,15 +1726,68 @@ class Batch:
         name = self.B.name(slug)
         out = self.W / "collect"
         rc, text = self.sh("collect", [self.py, "scripts/geo_collect.py", "--county", self.county, "--slug", slug, "--name", name,
-                                      "--stage", "prep", "--out", str(out)], timeout=3000, slug=slug)
-        m = re.search(r"OUTDIR=(\S+)", text)
-        if rc not in (0, 10) or not m:
+                                      "--stage", "prep", "--out", str(out),
+                                      "--commons-wait-single", str(COMMONS_FIRST_PASS_WAIT[0]), "--commons-wait-total", str(COMMONS_FIRST_PASS_WAIT[1])],
+                           timeout=3000, slug=slug)
+        outdir = parse_collect_outdir(text)   # geo_collect 實印「OUTDIR: <路徑>」（批 6 首跑兩區因只認 = 而 NR）
+        if rc not in (0, 10) or not outdir:
             return False, f"geo_collect rc={rc}（0=OK、10=PARTIAL 才算）：{text[-200:]}"
         rc2, t2, xd = self.xref(slug)
         if rc2 not in (0, 3):
             return False, f"site_xref rc={rc2}：{t2[-200:]}"
-        self.led.update(slug, "collect", outputs=[m.group(1), str(xd)], gate_result=f"geo_collect rc={rc}、site_xref rc={rc2}")
+        self.led.update(slug, "collect", outputs=[outdir, str(xd)], gate_result=f"geo_collect rc={rc}、site_xref rc={rc2}", commons=parse_collect_commons(text))
         return True, "ok"
+
+    def commons_status(self, slug):
+        """這區 prep 的 Commons 狀態：台帳 collect.commons；舊台帳沒有就讀 prep 夾的 run.json；都沒有回 None（當不明、不補）。"""
+        st = self.led.stage(slug, "collect")
+        if st.get("commons"):
+            return st["commons"]
+        try:
+            rj = json.loads((Path(st["outputs"][0]) / "run.json").read_text(encoding="utf-8"))
+            return (rj.get("statuses") or {}).get("commons")
+        except Exception:
+            return None
+
+    def commons_backfill(self, slug):
+        """寫作前（用到 Commons 候選的第一個階段：寫手讀 commons.tsv／contact-*.jpg 挑圖）：這區的 Commons 還是 FAIL／PARTIAL 就自動補抓一次——
+        geo_collect --only commons,contact --into <prep 夾>：沿用已抓到的縮圖、只補缺的，遵守 429 冷卻（單次≤900、累計≤1800 秒）、有改善才換進 prep 夾。
+        次數有上限（COMMONS_BACKFILL_MAX，記在台帳）。補不到：不繞道、不換來源，在台帳 review 記「影像候選不足」（會進 SUMMARY「需要 David 看」），
+        寫作照一般規則走。這一步任何結果都不擋寫作、不讓階段失敗。"""
+        try:
+            outs = self.led.stage(slug, "collect").get("outputs") or []
+            cs = self.commons_status(slug)
+            if not outs or cs in (None, "OK", "SKIP") or slug in self.bf_done:
+                return
+            self.bf_done.add(slug)
+            bf = self.led.dist(slug).setdefault("commons_backfill", {"attempts": 0})
+            if bf["attempts"] >= COMMONS_BACKFILL_MAX:
+                self.led.review(f"【影像候選不足】{slug}：Commons 補抓已達上限 {COMMONS_BACKFILL_MAX} 次、目前仍是 {cs}（{outs[0]}/commons.tsv 為準）；不繞道、不換來源，圖不夠的由人決定")
+                return
+            bf["attempts"] += 1
+            self.led.save()
+            argv = [self.py, "scripts/geo_collect.py", "--county", self.county, "--slug", slug, "--name", self.B.name(slug), "--stage", "prep",
+                    "--only", "commons,contact", "--into", outs[0], "--deadline", str(COMMONS_BACKFILL_DEADLINE_S),
+                    "--commons-wait-single", str(COMMONS_BACKFILL_WAIT[0]), "--commons-wait-total", str(COMMONS_BACKFILL_WAIT[1])]
+            self.log(f"  commons 補抓 {slug}（{cs}→？，第 {bf['attempts']}/{COMMONS_BACKFILL_MAX} 次）")
+            rc, text = self.sh("collect_commons", argv, timeout=COMMONS_BACKFILL_TIMEOUT_S, slug=slug)
+            new = parse_collect_commons(text) or "FAIL"
+            n = parse_commons_usable(text)
+            bf["last"] = {"t": now(), "rc": rc, "from": cs, "status": new, "usable": n}
+            self.event(slug, "write", "commons_backfill", status=new, rc=rc, attempt=bf["attempts"])
+            if new == "OK":
+                self.led.update(slug, "collect", commons="OK")
+                with self.led.lock:
+                    self.led.d["review"] = [r for r in self.led.d.get("review", []) if not r.startswith(f"【影像候選不足】{slug}：")]
+                self.led.note(f"{slug}：Commons 補抓成功（{cs}→OK，可用 {n} 張）")
+            else:
+                self.led.update(slug, "collect", commons=new)
+                self.led.review(f"【影像候選不足】{slug}：Commons 補抓 {bf['attempts']}/{COMMONS_BACKFILL_MAX} 次後仍是 {new}（可用 {n if n is not None else '?'} 張；"
+                                f"{outs[0]}/SUMMARY.md 第 5 號行、commons.tsv 為準）；不繞道、不換來源，寫作照一般規則處理，圖不夠的由人決定。"
+                                f"之後要再補：geo_collect.py --only commons,contact --into {outs[0]}（見 BATCH-RUNBOOK〈Commons 429〉）")
+            self.led.save()
+        except Exception as e:                                   # 補抓是加分項：它自己出事不能拖垮寫作
+            self.led.note(f"{slug}：Commons 補抓例外（已略過）{type(e).__name__}: {e}")
 
     def xref(self, slug):
         """站內交叉比對包（site_xref）。紅隊前跑一次（頁還沒寫）；查核、驗收、最後驗收前各重跑（頁已寫好，撞名與他頁互指要看當下的頁）。"""
@@ -1610,8 +1820,14 @@ class Batch:
         return o[0]
 
     def collect_hint(self, slug, stage):
+        """給模型階段（writer／check／fresh／final）自己跑的 geo_collect 指令。這幾關不重抓 Commons 候選（--skip commons,contact）：
+        候選清單不是要獨立覆核的事實，每關每區重抓一輪（約 34 次請求）正是批 6 首跑撞 429 的主因之一；候選以 prep 夾為準，
+        頁面實際用到的圖仍由各關照範本自己打 Commons API 對授權。"""
         return (f".venv/bin/python3 scripts/geo_collect.py --county {self.county} --slug {slug} --name {self.B.name(slug)} --stage {stage} "
-                f"--out {self.W}/collect（各關自己跑一次、不讀前一關的快取；對 BOCH 明細抽 ≥3 筆、人口抽 1 列，自己用 curl 開原始檔對原文）")
+                f"--out {self.W}/collect --skip commons,contact"
+                f"（各關自己跑一次、不讀前一關的快取；對 BOCH 明細抽 ≥3 筆、人口抽 1 列，自己用 curl 開原始檔對原文。"
+                f"--skip commons,contact＝這一關不重抓圖片候選，照打不要拿掉：圖片候選與拼版以 prep 夾 {self.collect_dir(slug)} 的 commons.tsv、contact-*.jpg 為準"
+                f"（run_batch 在寫作前已補齊）；頁面實際用到的圖，授權與 200 仍照派工單自己對）")
 
     # ---- 階段 4：紅隊 ------------------------------------------------------
     def s_redteam(self, slug):
@@ -1673,6 +1889,7 @@ class Batch:
 
     # ---- 階段 7：寫作 ------------------------------------------------------
     def s_write(self, slug):
+        self.commons_backfill(slug)            # 寫手要讀 prep 的 commons.tsv／contact-*.jpg 挑圖：先把 Commons 補齊（或記下不足）
         page = self.tree / "content" / self.county / f"{slug}.md"
         fm, rep = self.W / f"{slug}-factmap.txt", self.W / f"{slug}-writer-report.md"
         gate_out = self.W / "gate" / f"{slug}.md"
@@ -2124,8 +2341,7 @@ class Batch:
         最後一行 RESULT=…。回 (結局代碼 ok|push|ci, 說明)。allow_no_run：只改 docs 的收官 commit 可能沒觸發 CI（exit 3），不算失敗。"""
         script = self.ovr("push_script", self.PUSH_SCRIPT)
         rc, out = self.sh("push", ["bash", script, str(self.tree)], timeout=6600)
-        m = re.findall(r"RESULT=(\w+)", out)
-        res = m[-1] if m else None
+        res = parse_push_result(out)
         if rc == 0 and res in (None, "success"):
             return "ok", "push、CI 綠"
         if allow_no_run and (rc == 3 or res == "run_not_found"):
@@ -2173,8 +2389,8 @@ class Batch:
         """towns_status --check-images --json（rc 永遠 0，所以解析輸出）：本批 GO 區 unit 有 images_bad 或沒 done 就算壞。"""
         rc, out = self.sh("check_images", [self.py, "scripts/towns_status.py", self.county, "--check-images", "--json"], timeout=3600)
         try:
-            units = {u["id"]: u for c in json.loads(out[out.index("["):]) for u in c.get("units", [])}
-        except (ValueError, json.JSONDecodeError):
+            units = chain_run.towns_units(out)
+        except (ValueError, json.JSONDecodeError, KeyError, TypeError):
             return [f"towns_status --check-images --json 讀不了（rc={rc}）：{out[-150:]}"]
         bad = []
         for s in go:
@@ -2493,6 +2709,12 @@ class Batch:
         self.prep_tree()
         self.load_fb()
         self.led = Ledger(self.W / "ledger.json", self.n, self.county)
+        if getattr(self.args, "retry_nr", False):
+            okr, msgr = self.retry_nr()
+            print(("--retry-nr：已重設 " if okr else "--retry-nr 拒絕：") + msgr)
+            if not okr:
+                atomic_write(self.W / "exit.code", f"{EXIT_ARGS} {now()} {self.run_id}\n")
+                return EXIT_ARGS
         term = self.terminal_state()
         if term:
             print(term[0])
@@ -2760,7 +2982,7 @@ def find_next(root: Path = None, out=print):
             nw, created = relay_write(d, cfg, led.get("commit_go") or cfg.get("districts") or [])
             if created:
                 wrote.append(nw)
-    found = []
+    found, led_of = [], {}
     for d in scan():
         cfg = load(d)
         if cfg is None:
@@ -2778,6 +3000,7 @@ def find_next(root: Path = None, out=print):
             names = {x: fbB.name(x) for x in fbB.slugs}
         except Exception:
             pass
+        led_of[str(d)] = led
         found.append((d / "batch.yaml", cfg, st, why, [f"{names.get(x, x)}({x})" for x in (cfg.get("districts") or [])]))
     if wrote:
         out("已依 pending_batches 寫下一批：" + "、".join(str(w / "batch.yaml") for w in wrote))
@@ -2792,6 +3015,9 @@ def find_next(root: Path = None, out=print):
         out(f"  批 {cfg.get('batch')}｜{cfg.get('city_name', cfg.get('county'))}｜{'、'.join(dn)}｜狀態：{why}")
         if (cfg.get("run") or {}).get("hold_push") and st != "hold":
             out("  ★ 本批 run.hold_push 開著：本機 commit 後停手（退出碼 70、不 push），等 David 放行（拿掉 hold_push 後同一條指令再跑）")
+        if st == "partial" and cfg.get("districts") and all((led_of.get(str(bp.parent)) or {}).get("districts", {}).get(x, {}).get("state") == NR for x in cfg["districts"]) \
+                and (led_of.get(str(bp.parent)) or {}).get("batch_stages", {}).get("commit", {}).get("state") != DONE:
+            out("  ★ 全區 NEEDS_REVIEW、沒有 commit：同一條指令再跑不會重試卡住的區；原因排除後由人決定，可加 --retry-nr（把卡住的區從那個階段重設為 PENDING 再跑；對話不自行重跑）")
         if st in ("none", "partial", "fatal"):
             out(f"  啟動：cd {ROOT} && nohup caffeinate -i .venv/bin/python3 scripts/run_batch.py --batch {bp} > {bp.parent}/run.out 2>&1 &")
     if len(found) > 1:
@@ -3063,6 +3289,127 @@ def selftest():
           "Bash(sed -n *)" in SHELL_TOOLS and "Bash(sed *)" not in SHELL_TOOLS and "Bash(sed -i" not in SHELL_TOOLS
           and "Bash(.venv/bin/python3 scripts/geo_peek.py *)" in SHELL_TOOLS and "Bash(.venv/bin/python3 -I scripts/geo_peek.py *)" in SHELL_TOOLS
           and not any(x in SHELL_TOOLS for x in ("git add", "git commit", "git push", "Bash(rm", "Bash(trash")), "")
+    # C) 契約自測：假模式替身的輸出，要能被「正式模式用的同一個解析函式」吃進去，而且那個函式要吃得下真腳本的真輸出。
+    #    真輸出樣本取自 2026-12-05 對真腳本的實跑（collect＝geo_collect.py --stage prep 桃園 pingzhen／guanyin；其餘見各樣本旁的來源行）。
+    #    教訓：替身曾印「乾淨」格式（OUTDIR=／純 JSON），真腳本多印的 stderr 行（keyring、逐張連線驗圖）把解析弄壞，而自測因為替身不印所以永遠綠。
+    import types
+    REAL_COLLECT_PINGZHEN = (  # geo_collect.py:main 的 print（第 1 行標頭、第 2 行 OUTDIR、末行 STATUS）；2026-12-05 實跑 rc=0、193s
+        "# geo_collect 平鎮區（taoyuan/pingzhen）stage=prep　2026-12-05 21:04:21　耗時 193s\n"
+        "OUTDIR: /tmp/x/collect/pingzhen/prep-20261205-2101\n"
+        "腳本 sha256:e18a77348399（git 8e3f1f7）　設定 docs/taoyuan-sources.yaml\n"
+        "## 1 BOCH [OK]　live 13/13、備援 0、缺 0\n"
+        "## 5 Commons [OK]　候選 30、可用 27（縮圖 GET 200＋有作者授權＋未被他頁用＋寬≥800）、API 7 次、失敗 0（commons.tsv）\n"    # 2026-12-05 21:37 真跑的字樣
+        "## 6 拼版 [OK]　/tmp/x/collect/pingzhen/prep-20261205-2101/contact-1.jpg\n"
+        "STATUS: OK\n")
+    REAL_COLLECT_GUANYIN = (  # 2026-12-05 21:05 實跑 guanyin rc=0、83s 的前 3 行與末行（中間 ## 行略）
+        "# geo_collect 觀音區（taoyuan/guanyin）stage=prep　2026-12-05 21:05:44　耗時 83s\n"
+        "OUTDIR: /tmp/x/collect/guanyin/prep-20261205-2104\n"
+        "腳本 sha256:e18a77348399（git 8e3f1f7）　設定 docs/taoyuan-sources.yaml\n"
+        "STATUS: OK\n")
+    REAL_TS_STDOUT = (  # towns_status.py taoyuan --check-images --json 的 stdout（只留一個 unit；欄位照真輸出）；2026-12-05 實跑 rc=0
+        '[\n  {\n    "county": "桃園市",\n    "county_id": "taoyuan",\n    "county_page": true,\n    "units": [\n      {\n        "id": "taoyuan-taoyuan",\n'
+        '        "name": "桃園區",\n        "md": "content/taoyuan/taoyuan-district.md",\n        "done": true,\n        "blocked_at": null,\n        "chars": 4904,\n'
+        '        "teach_chars": 1722,\n        "teach_ratio": 0.351141924959217,\n        "lede_chars": 80,\n        "ai_prose": [],\n        "images": 7,\n'
+        '        "images_bad": [],\n        "sources": 18,\n        "page": true,\n        "hero": true,\n        "hero_off": false,\n        "notes": []\n      }\n    ]\n  }\n]\n')
+    REAL_TS_STDERR = "逐張連線驗圖（62 張）…\n"          # towns_status.py:332，--check-images 時印在 stderr；runner 把 stderr 串在 stdout 後面
+    REAL_GWS_GET = ('{\n  "id": "13_LL0Fp47qtgSu6m80ZF5yMG960LfTW4",\n  "name": "taoyuan-guishan",\n  "parents": [\n    "1JGRyJhoRQyuPCF4UMp92mhSWcXkc4fkY"\n  ],\n  "trashed": false\n}\n')
+    REAL_GWS_LIST = '{\n  "files": [\n    {\n      "id": "13_LL0Fp47qtgSu6m80ZF5yMG960LfTW4",\n      "name": "taoyuan-guishan"\n    }\n  ]\n}\n'
+    REAL_GWS_STDERR = "Using keyring backend: keyring\n"   # gws 每次呼叫都在 stderr 印（2026-12-05 gws drive files get／list 實測）
+    REAL_UPLOAD_DRY = ("Drive 根夾 1JGRyJhoRQyuPCF4UMp92mhSWcXkc4fkY｜本機待處理 2 夾\n[hero] 本機 180｜Drive 已有 247｜要傳 0\n"
+                       "[taoyuan-guishan] 本機 7｜Drive 已有 7｜要傳 0\n（dry-run）會上傳 0 檔，已存在 187 檔。沒有實際動作。\n")   # upload_images_to_drive.py <id> hero --dry-run 實跑
+    REAL_UPLOAD_DRY_NEW = "\n[taoyuan-pingzhen] （dry-run）會建新夾，上傳 7 檔\n"   # upload_images_to_drive.py:128 的 f-string（夾不存在時）
+    REAL_UPLOAD_NEW = "新建的子夾：\n  · taoyuan-pingzhen  1AbCdEfGhIjKlMnOpQrStUvWxYz012345  → 無直接授權（應為繼承自根夾）\n"   # :169 的 f-string
+    REAL_GATE = ("- 字數：body_chars=4881（距 5,000 餘 +119）；教學特點 1743 字＝35.7%（距 35% 餘 34 字）\n- fact_gate：✓ 機械閘通過：88 條全部指得到（sources 25 條）；--fetch 引文命中 81、無法取得 7\n"
+                 "| G01 | 模板 §I；towns_status.parse | frontmatter 可解析 | 0 | 0 | 0 |\n| G15 | L66 | 某規則 | 0 | 0 | 2 |\n")   # 摘要行與 G01 列取自 2026-12-05 對 content/taoyuan/guishan.md 的真 gate.md；G15 列是合成的（真跑 SKIP 全 0），只為測 SKIP>0 的分支
+    cb = types.SimpleNamespace(county="taoyuan", tree=ROOT, real_git=False, beh=lambda: {},
+                               led=types.SimpleNamespace(stage=lambda sl, k: {"state": PENDING}),
+                               sh_real=lambda tag, argv: (0, REAL_TS_STDOUT))
+    stub = lambda tag, argv: Batch.ext_stub(cb, tag, argv)
+    with tempfile.TemporaryDirectory(prefix="rb_ct_") as ctmp:
+        # C1 collect：舊解析只認 OUTDIR=（等號）→ 真輸出是冒號 → 舊解析拿不到路徑（這就是修之前自測會紅的那條）
+        old_collect = lambda text: (re.search(r"OUTDIR=(\S+)", text) or [None, None])[1]
+        check("C1 collect：真輸出（pingzhen／guanyin）新解析拿得到 OUTDIR；舊的 OUTDIR= 解析拿不到（＝修前會紅）",
+              parse_collect_outdir(REAL_COLLECT_PINGZHEN) == "/tmp/x/collect/pingzhen/prep-20261205-2101" and parse_collect_outdir(REAL_COLLECT_GUANYIN).endswith("guanyin/prep-20261205-2104")
+              and old_collect(REAL_COLLECT_PINGZHEN) is None and parse_collect_outdir("OUTDIR=/a/b\n") == "/a/b")
+        so = stub("collect", ["x", "--slug", "guishan", "--stage", "prep", "--out", ctmp, "--commons-wait-single", str(COMMONS_FIRST_PASS_WAIT[0]), "--commons-wait-total", str(COMMONS_FIRST_PASS_WAIT[1])])
+        real2 = REAL_COLLECT_PINGZHEN.splitlines()[1]
+        check("C1 collect 替身：rc 0、同一個解析函式拿得到、第 2 行同真輸出的形狀（OUTDIR: 路徑）、有標頭與末行 STATUS",
+              so[0] == 0 and parse_collect_outdir(so[1]) and Path(parse_collect_outdir(so[1])).is_dir() and so[1].splitlines()[1].startswith("OUTDIR: ") and real2.startswith("OUTDIR: ")
+              and so[1].startswith("# geo_collect ") and so[1].rstrip().splitlines()[-1].startswith("STATUS: "), so[1][:200])
+        # C2 towns_status --check-images --json：stdout JSON 後面串著 stderr 一行
+        real_ts = REAL_TS_STDOUT + REAL_TS_STDERR
+        try:
+            json.loads(real_ts[real_ts.index("["):])
+            naive_bad = False
+        except ValueError:
+            naive_bad = True
+        check("C2 check_images：真輸出（JSON＋stderr 串接）舊的 json.loads(out[index:]) 會 Extra data；chain_run.towns_units 讀得出",
+              naive_bad and chain_run.towns_units(real_ts)["taoyuan-taoyuan"]["images"] == 7 and chain_run.towns_units(REAL_TS_STDOUT)["taoyuan-taoyuan"]["done"] is True)
+        so = stub("check_images", ["x", "scripts/towns_status.py", "taoyuan", "--check-images", "--json"])
+        check("C2 check_images 替身：結尾帶 stderr 那一行（同真輸出的形狀）、同一個解析函式讀得出", so[0] == 0 and re.search(r"逐張連線驗圖（\d+ 張）…\n$", so[1])
+              and re.fullmatch(r"逐張連線驗圖（\d+ 張）…\n", REAL_TS_STDERR) and chain_run.towns_units(so[1]).get("taoyuan-taoyuan", {}).get("images") == 7, so[1][-120:])
+        # C3 gws：JSON＋stderr 一行
+        try:
+            json.loads((REAL_GWS_GET + REAL_GWS_STDERR)[1:])
+            naive3 = False
+        except ValueError:
+            naive3 = True
+        sg = stub("gws_get", ["gws", "drive", "files", "get", "--params", json.dumps({"fileId": "FAKEFID-x"})])
+        sl_ = stub("gws_list", ["gws", "drive", "files", "list", "--params", json.dumps({"q": "name = 'taoyuan-x' and trashed = false"})])
+        gj = lambda t: chain_run.json_from(t, "{")
+        check("C3 gws：真輸出（JSON＋keyring 行）舊解析會 Extra data；json_from 讀得出 id／parents／files；替身同形狀（尾巴同一行）同一個函式讀得出",
+              naive3 and gj(REAL_GWS_GET + REAL_GWS_STDERR)["parents"] and gj(REAL_GWS_LIST + REAL_GWS_STDERR)["files"][0]["name"] == "taoyuan-guishan"
+              and sg[1].endswith(REAL_GWS_STDERR) and sl_[1].endswith(REAL_GWS_STDERR) and gj(sg[1])["parents"] and gj(sl_[1])["files"][0]["id"] == "FAKEFID-taoyuan-x", sg[1][-80:])
+        # C4 upload：dry-run 與真上傳的行
+        sd = stub("upload_dry", ["x", "scripts/upload_images_to_drive.py", "taoyuan-guishan", "hero", "--dry-run"])
+        su = stub("upload", ["x", "scripts/upload_images_to_drive.py", "taoyuan-guishan", "hero"])
+        check("C4 upload：真輸出的根夾 ID／要新建的夾／新夾 folderId 都讀得出；替身同一組函式讀得出",
+              chain_run.parse_upload_root(REAL_UPLOAD_DRY) == "1JGRyJhoRQyuPCF4UMp92mhSWcXkc4fkY" and chain_run.parse_upload_dry_new(REAL_UPLOAD_DRY) == []
+              and chain_run.parse_upload_dry_new(REAL_UPLOAD_DRY_NEW) == ["taoyuan-pingzhen"] and chain_run.parse_upload_new_fid(REAL_UPLOAD_NEW, "taoyuan-pingzhen") == "1AbCdEfGhIjKlMnOpQrStUvWxYz012345"
+              and chain_run.parse_upload_root(sd[1]) and chain_run.parse_upload_dry_new(sd[1]) == ["taoyuan-guishan"] and chain_run.parse_upload_new_fid(su[1], "taoyuan-guishan") == "FAKEFID-taoyuan-guishan", sd[1][:120])
+        # C5 push：RESULT 行——從真腳本文字抓出它所有可能印的 RESULT 值，逐一餵解析函式；腳本新增值而解析吃不到＝紅
+        pw = Path.home() / "MyWork/_scripts/push-and-watch.sh"
+        vals = re.findall(r'echo "RESULT=(\w+) run=', pw.read_text(encoding="utf-8")) if pw.exists() else []
+        check("C5 push：push-and-watch.sh 每種 RESULT 值（success／failed／run_not_found／auth_failed／timeout／push_failed）解析函式都讀得出，且前面有雜訊行也行",
+              set(vals) >= {"success", "failed", "run_not_found", "auth_failed", "timeout", "push_failed"}
+              and all(parse_push_result(f"remote: ...\nRESULT={v} run=123 repo=/x\n") == v for v in set(vals)) and parse_push_result("沒有 RESULT 行") is None, str(vals))
+        # C6 page_gate：規則總表與摘要行
+        check("C6 page_gate：真 gate.md 的 SKIP 規則表與摘要行（字數／教學占比／fact_gate）讀得出", gate_skip_rules(REAL_GATE) == {"G15"}
+              and gate_facts(REAL_GATE)["chars"] == "4881" and gate_facts(REAL_GATE)["teach"] == "35.7%" and gate_facts(REAL_GATE)["fact_gate"].startswith("✓"), str(gate_facts(REAL_GATE)))
+    # C7 檔名／路徑約定：替身造的檔名要跟真腳本的輸出位置一致（從真腳本原始碼讀常數／f-string，不抄）
+    import importlib.util as _iu
+    def _load(nm):
+        sp = _iu.spec_from_file_location("ct_" + nm, ROOT / "scripts" / f"{nm}.py")
+        m = _iu.module_from_spec(sp)
+        sp.loader.exec_module(m)
+        return m
+    ghi = _load("gen_hero_images")
+    fi_src = (ROOT / "scripts" / "fetch_images.py").read_text(encoding="utf-8")
+    check("C7 檔名約定：hero＝site/img/hero/<id>.webp（gen_hero_images.WEBP_OUT_DIR）；圖＝site/img/<pid>/NN.webp 從 00 起（fetch_images 的 f-string），chain 的 glob 吃得到",
+          ghi.WEBP_OUT_DIR == ROOT / "site" / "img" / "hero" and 'IMG_DIR / pid / f"{idx:02d}.webp"' in fi_src and "enumerate(" in fi_src
+          and re.fullmatch(r"[0-9][0-9]\.webp", "00.webp") and "[0-9][0-9].webp" in (ROOT / "scripts" / "chain_run.py").read_text(encoding="utf-8"))
+    # C8 argv 旗標 canary：run_batch／chain_run 用到的旗標，真腳本還認（有 argparse 的跑 --help；沒有的在原始碼找旗標字串）
+    def _help(nm):
+        return subprocess.run([sys.executable, str(ROOT / "scripts" / f"{nm}.py"), "--help"], capture_output=True, text=True, timeout=60).stdout
+    flags = {"site_xref": ["--county", "--slug", "--name", "--aliases", "--terms", "--homonyms", "--page", "--out"],
+             "spec_pack": ["--stage", "--county", "--slug", "--name", "--aliases", "--batch", "--briefs", "--city-code", "--out"],
+             "page_gate": ["--county", "--slug", "--work", "--page", "--factmap", "--out", "--no-fetch", "--no-build", "--coverage"],
+             "geo_collect": ["--out", "--stage", "--slug", "--county", "--only", "--into", "--deadline", "--commons-wait-single", "--commons-wait-total", "--skip"]}
+    miss = {nm: [f for f in fl if f not in _help(nm)] for nm, fl in flags.items()}
+    noarg = {"towns_status": ["--json", "--check-images"], "fetch_images": ["--only"], "upload_images_to_drive": ["--dry-run"], "fetch_source_titles": ["--all"], "gen_hero_images": ["--only"]}
+    for nm, fl in noarg.items():
+        src_ = (ROOT / "scripts" / f"{nm}.py").read_text(encoding="utf-8")
+        miss[nm] = [f for f in fl if f'"{f}"' not in src_ and f"'{f}'" not in src_]
+    REAL_INTO = ("# geo_collect 平鎮區（taoyuan/pingzhen）--into 補抓 Commons　2026-12-05 21:40:25　耗時 24s\nOUTDIR: /tmp/x/collect/pingzhen/prep-20261205-2137\n"
+                 "## 5 Commons [OK]　候選 30、可用 27（縮圖 GET 200＋有作者授權＋未被他頁用＋寬≥800）、API 7 次、失敗 0（commons.tsv）　（2026-12-05 21:40:25 補抓）\n"
+                 "## 6 拼版 [OK]　/tmp/x/contact-1.jpg\nSTATUS: OK\n")        # 2026-12-05 真跑 --into 的輸出
+    check("C9b 真 --into 補抓輸出：狀態、可用張數、OUTDIR 都解得出（補抓成功不會被誤記成 FAIL）",
+          parse_collect_commons(REAL_INTO) == "OK" and parse_commons_usable(REAL_INTO) == 27 and parse_collect_outdir(REAL_INTO) == "/tmp/x/collect/pingzhen/prep-20261205-2137")
+    check("C9 collect 摘要的 Commons 行：真輸出樣本解得出狀態與可用張數；補抓（--into）的輸出同一行同一解析；沒有該行回 None",
+          parse_collect_commons(REAL_COLLECT_PINGZHEN) == "OK" and parse_commons_usable(REAL_COLLECT_PINGZHEN) == 27 and parse_collect_commons(REAL_COLLECT_GUANYIN) is None
+          and parse_collect_commons("## 5 Commons [PARTIAL]　候選 30、可用 11（…）、429 1 次（Retry-After 600s）、已等 0s、放棄：冷卻 601s 超過單次等待上限 60s（Retry-After 600）\n") == "PARTIAL",
+          str((parse_collect_commons(REAL_COLLECT_PINGZHEN), parse_commons_usable(REAL_COLLECT_PINGZHEN))))
+    check("C8 argv 旗標 canary：run_batch／chain_run 帶的旗標，真腳本（argparse --help 或原始碼）都還認", not any(miss.values()), str({k: v for k, v in miss.items() if v}))
     # 5) 整條假模型情境（驗收 2–6）
     base = Path(os.environ.get("RUN_BATCH_SELFTEST_DIR") or tempfile.mkdtemp(prefix="rb_scn_"))
     fx = make_fixture(base / "fake")
@@ -3169,6 +3516,103 @@ def selftest():
               r.returncode == 10 and led["districts"]["guishan"]["state"] == NR and led["districts"]["xinwu"]["state"] == "ACTIVE" and "guishan" not in lst
               and "xinwu" in lst and "guishan" not in idx and "8 / 13" in city, r.stdout[-500:])
     scenario("s8_chainfail", {"ext_fail": ["upload:taoyuan-guishan"]}, e_chain)
+
+    # R：--retry-nr（collect 這種「還沒有任何產出」的階段被判 NEEDS_REVIEW 後，同一條指令再跑不會重試——批 6 首跑的情形）
+    def rrun(name, beh, *extra, prep=True):
+        w = base / name
+        if prep:
+            shutil.rmtree(w, ignore_errors=True)
+            min_batch_yaml(w)
+        (fx / "behavior.yaml").write_text(yaml.safe_dump(beh), encoding="utf-8")
+        r = subprocess.run([sys.executable, str(HERE), "--batch", str(w / "batch.yaml"), "--fake-model", str(fx), "--fake-timeout-s", "4", "--no-selftests", *extra],
+                           capture_output=True, text=True)
+        return w, r, (json.loads((w / "ledger.json").read_text(encoding="utf-8")) if (w / "ledger.json").exists() else {})
+    if not only or "retry_nr" in only:
+        w, r, led = rrun("r1_collect", {"ext_fail": ["collect"]})
+        check("R1 前提：collect 兩區都失敗＝全區 NEEDS_REVIEW、exit 40、無 commit", r.returncode == 40 and all(led["districts"][x]["state"] == NR and led["districts"][x]["nr_stage"] == "collect" for x in ("xinwu", "guishan"))
+              and led["batch_stages"]["commit"]["state"] != DONE, r.stdout[-300:])
+        fl = []
+        fnroot = base / "r1_fnroot"
+        shutil.rmtree(fnroot, ignore_errors=True)
+        (fnroot / "geo-ty-b5").mkdir(parents=True)
+        shutil.copy2(w / "batch.yaml", fnroot / "geo-ty-b5" / "batch.yaml")
+        shutil.copy2(w / "ledger.json", fnroot / "geo-ty-b5" / "ledger.json")
+        find_next(fnroot, out=fl.append)
+        check("R1 --find-next 對「全區 NR、無 commit」的批印出 --retry-nr 選項（並說明由人決定）", any("--retry-nr" in x and "由人決定" in x for x in fl), "\n".join(fl)[-500:])
+        w, r, led = rrun("r1_collect", {}, prep=False)
+        check("R1 原因排除後不加旗標、同一條指令再跑：不會重試（仍 NR、exit 40）——這是加 --retry-nr 的理由",
+              r.returncode == 40 and all(led["districts"][x]["state"] == NR for x in ("xinwu", "guishan")), r.stdout[-300:])
+        w, r, led = rrun("r1_collect", {}, "--retry-nr", prep=False)
+        check("R1 --retry-nr：卡住的階段重設為 PENDING 重做→兩區都跑完、exit 0、無 NR", r.returncode == 0 and all_done(led) and not any(d["state"] == NR for d in led["districts"].values())
+              and all(led["districts"][x].get("retry_nr") and led["districts"][x].get("retry_nr")[0]["stage"] == "collect" for x in ("xinwu", "guishan")), r.stdout[-500:] + r.stderr[-300:])
+        # R2：卡在 check（區的檔已被隔離）：搬回原位再重做
+        w, r, led = rrun("r2_check", {"districts": {"guishan": {"check": "fail_always"}, "xinwu": {"check": "fail_always"}}})
+        qmd = list((w / "quarantine/guishan").rglob("guishan.md"))
+        check("R2 前提：guishan 卡在 check＝NR、頁已隔離進 quarantine、樹裡沒有", r.returncode == 40 and led["districts"]["guishan"]["state"] == NR and led["districts"]["guishan"]["nr_stage"] == "check"
+              and qmd and not (w / "tree/content/taoyuan/guishan.md").exists(), r.stdout[-300:])
+        w, r, led = rrun("r2_check", {}, "--retry-nr", prep=False)
+        ev = [json.loads(x) for x in (w / "events.jsonl").read_text().splitlines()]
+        check("R2 --retry-nr：兩區都從 check 重做（搬回頁、不從頭 collect）→exit 0、全 DONE",
+              r.returncode == 0 and all_done(led) and any(e["slug"] == "guishan" and e["event"] == "retry_nr" and e["stage"] == "check" for e in ev)
+              and not (w / "quarantine/guishan").exists() and final_text(w, "content/taoyuan/guishan.md"), r.stdout[-500:] + r.stderr[-300:])
+        check("R2 重設只動卡住的階段：collect 沒有被重跑（只 start 一次）、retry_nr 記的是 check", led["districts"]["guishan"]["retry_nr"][0]["stage"] == "check"
+              and sum(1 for e in ev if e["slug"] == "guishan" and e["stage"] == "collect" and e["event"] == "start") == 1)
+        # R3：原位已有別的內容＝搬不回＝報錯、什麼都不動
+        w, r, led = rrun("r3_blocked", {"districts": {"guishan": {"check": "fail_always"}, "xinwu": {"check": "fail_always"}}})
+        blocker = w / "tree/content/taoyuan/guishan.md"
+        blocker.parent.mkdir(parents=True, exist_ok=True)
+        blocker.write_text("別人後來放的檔\n", encoding="utf-8")
+        qfiles = sorted(str(x) for x in (w / "quarantine").rglob("*") if x.is_file())
+        w, r, led = rrun("r3_blocked", {}, "--retry-nr", prep=False)
+        after_q = sorted(str(x) for x in (w / "quarantine").rglob("*") if x.is_file())
+        check("R3 搬不回（原位已有不同內容）：--retry-nr 報錯、exit 2、台帳仍 NR、quarantine 與原位檔都沒動",
+              r.returncode == 2 and "搬不回" in r.stdout and led["districts"]["guishan"]["state"] == NR and qfiles == after_q and blocker.read_text(encoding="utf-8") == "別人後來放的檔\n"
+              and not led["districts"]["guishan"].get("retry_nr"), r.stdout[-400:])
+        # R5：部分區 NR、其餘已 commit（exit 10）：--retry-nr 不處理已 commit 的批（要再 commit 一次＝超出範圍），拒絕、不動任何東西
+        w, r, led = rrun("r5_mixed", {"districts": {"guishan": {"check": "fail_always"}}})
+        pre_state = {k: v["state"] for k, v in led["districts"].items()}
+        pre_q = sorted(str(x) for x in (w / "quarantine").rglob("*") if x.is_file())
+        w, r, led = rrun("r5_mixed", {}, "--retry-nr", prep=False)
+        check("R5 已 commit 的批（exit 10，guishan NR、xinwu 已上線）加 --retry-nr：拒絕、exit 2、區狀態與 quarantine 都沒動",
+              r.returncode == 2 and "已 commit" in r.stdout and {k: v["state"] for k, v in led["districts"].items()} == pre_state and pre_state["guishan"] == NR
+              and sorted(str(x) for x in (w / "quarantine").rglob("*") if x.is_file()) == pre_q and not led["districts"]["guishan"].get("retry_nr"), r.stdout[-300:])
+        # R4：沒有 NR 的批、或批級作廢：拒絕
+        w, r, led = rrun("r4_none", {})
+        w, r, led = rrun("r4_none", {}, "--retry-nr", prep=False)
+        check("R4 沒有 NR 區（或已完成）時加 --retry-nr：拒絕、不改台帳", r.returncode == 2 and "--retry-nr 拒絕" in r.stdout, r.stdout[-300:])
+    # K：Commons 補抓（首跑 PARTIAL→寫作前自動補一次；補不到記「影像候選不足」；次數有上限）
+    if not only or "commons" in only:
+        def kcalls(w):
+            p = w / "stub-calls.log"
+            return [x.rsplit(" page=", 1)[0] for x in p.read_text(encoding="utf-8").splitlines()] if p.exists() else []
+
+        def kpage(w):                                  # 補抓當下該區的頁面檔在不在樹裡（0＝還沒寫＝補抓在寫手動筆之前）
+            p = w / "stub-calls.log"
+            return [x.rsplit(" page=", 1)[1] for x in p.read_text(encoding="utf-8").splitlines()] if p.exists() else []
+        w, r, led = rrun("k1_backfill_ok", {"commons_first": {"guishan": "PARTIAL"}, "commons_backfill": {"guishan": "OK"}})
+        check("K1 guishan 首跑 Commons PARTIAL→寫作前自動補抓一次、補到 OK：全批 exit 0、台帳 commons=OK、沒有「影像候選不足」、補抓當下頁面檔還不存在（＝在寫手動筆之前）；xinwu（首跑 OK）沒補",
+              r.returncode == 0 and all_done(led) and kcalls(w) == ["collect_commons guishan"] and led["districts"]["guishan"]["collect"]["commons"] == "OK"
+              and led["districts"]["guishan"]["commons_backfill"]["attempts"] == 1 and led["districts"]["guishan"]["commons_backfill"]["last"]["status"] == "OK"
+              and not any("影像候選不足" in x for x in led["review"]) and kpage(w) == ["0"] and "commons_backfill" not in led["districts"]["xinwu"],
+              r.stdout[-300:] + str((kcalls(w), kpage(w), led["review"])))
+        w, r, led = rrun("k2_backfill_fail", {"commons_first": {"guishan": "PARTIAL"}, "commons_backfill": {"guishan": "PARTIAL"}})
+        check("K2 補抓後仍 PARTIAL：不擋流程（exit 0、寫作照走）、只補一次、SUMMARY「需要 David 看」列出 guishan 影像候選不足（含可用張數、不繞道）",
+              r.returncode == 0 and all_done(led) and kcalls(w) == ["collect_commons guishan"] and led["districts"]["guishan"]["commons_backfill"]["attempts"] == 1
+              and any("影像候選不足" in x and "guishan" in x and "不繞道" in x for x in led["review"]) and any("影像候選不足" in x and "guishan" in x for x in summ(w).splitlines()),
+              r.stdout[-300:] + str((kcalls(w), led["review"])))
+        # K3：次數上限——台帳已記補過 COMMONS_BACKFILL_MAX 次：不再補、仍記不足
+        w = base / "k3_cap"
+        shutil.rmtree(w, ignore_errors=True)
+        min_batch_yaml(w)
+        (w / "ledger.json").write_text(json.dumps({"batch": 5, "county": "taoyuan", "started": now(), "fatal": None, "batch_stages": {}, "review": [], "notes": [], "runs": [],
+                                                   "districts": {"guishan": {"state": "ACTIVE", "commons_backfill": {"attempts": COMMONS_BACKFILL_MAX}}}}), encoding="utf-8")
+        w, r, led = rrun("k3_cap", {"commons_first": {"guishan": "PARTIAL"}, "commons_backfill": {"guishan": "OK"}}, prep=False)
+        check("K3 已補到次數上限：不再呼叫補抓、台帳記「影像候選不足…已達上限」、流程照走", r.returncode == 0 and kcalls(w) == [] and any("影像候選不足" in x and "上限" in x for x in led["review"]),
+              r.stdout[-300:] + str((kcalls(w), led["review"])))
+        # K4：補抓指令本身壞掉（exit 1 注入）：不拖垮寫作、記一次、狀態仍 PARTIAL、記不足
+        w, r, led = rrun("k4_backfill_crash", {"commons_first": {"guishan": "PARTIAL"}, "ext_fail": ["collect_commons"]})
+        check("K4 補抓指令失敗（rc≠0、沒有狀態行）：寫作不受影響（exit 0）、記為 FAIL 與「影像候選不足」", r.returncode == 0 and all_done(led) and led["districts"]["guishan"]["commons_backfill"]["last"]["status"] == "FAIL"
+              and any("影像候選不足" in x for x in led["review"]), r.stdout[-300:] + str(led["review"]))
     def e_big(r, led, ev, calls, w):
         sl = [c for c in calls if c["stage"] == "slots_lint" and c.get("district") == "guishan"]
         check("S9 slots 體積超限：lint 回饋一輪就地修正→slots DONE、不 NEEDS_REVIEW", r.returncode == 0 and led["districts"]["guishan"]["state"] != NR
@@ -4206,6 +4650,8 @@ def main():
     ap.add_argument("--wait-cap-s", type=float, default=43200.0, help="--wait 的牆鐘上限秒數（預設 12 小時）")
     ap.add_argument("--wait-interval-s", type=float, default=30.0, help=argparse.SUPPRESS)
     ap.add_argument("--wait-grace-s", type=float, default=5.0, help=argparse.SUPPRESS)
+    ap.add_argument("--retry-nr", dest="retry_nr", action="store_true",
+                    help="把 NEEDS_REVIEW 的區從卡住的階段重設為 PENDING（quarantine 的檔搬回原位，搬不回就報錯不動）後再跑；原因排除後由人決定才加，對話不自行重跑")
     ap.add_argument("--selftest", action="store_true")
     a = ap.parse_args()
     if a.selftest:

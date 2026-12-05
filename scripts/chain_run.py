@@ -51,6 +51,50 @@ def frontmatter(md: Path):
     return yaml.safe_load(m.group(1)) or {}
 
 
+def json_from(text, opener):
+    """從「指令的 stdout＋stderr 串接文字」取出第一個能完整解碼的 JSON（opener＝"[" 或 "{"）；JSON 後面的尾巴一律忽略。
+    為什麼不用 json.loads(text[text.index(opener):])：runner 把 stderr 接在 stdout 後面，真的 gws 會在 stderr 印
+    「Using keyring backend: keyring」、真的 towns_status --check-images 會在 stderr 印「逐張連線驗圖（N 張）…」，
+    整段 json.loads 會 Extra data（2026-12-05 用真輸出驗到；假模式替身沒有那一行所以自測看不到）。
+    先試每行行首的 opener，再試其餘位置。找不到回 ValueError。"""
+    dec = json.JSONDecoder()
+    starts = [m.start(1) for m in re.finditer(r"(?m)^[ \t]*(" + re.escape(opener) + ")", text)]
+    seen = set(starts)
+    i = text.find(opener)
+    while i >= 0:
+        if i not in seen:
+            starts.append(i)
+        i = text.find(opener, i + 1)
+    for i in starts:
+        try:
+            return dec.raw_decode(text, i)[0]
+        except json.JSONDecodeError:
+            continue
+    raise ValueError(f"輸出裡找不到可解碼的 JSON（{opener}…）：{text[-120:]!r}")
+
+
+def towns_units(text):
+    """towns_status.py <縣市> [--check-images] --json 的輸出 → {unit id: unit dict}。"""
+    return {u["id"]: u for c in json_from(text, "[") for u in c.get("units", [])}
+
+
+def parse_upload_root(out):
+    """upload_images_to_drive.py 第一行「Drive 根夾 <ID>｜本機待處理 N 夾」→ ID（沒有回 None）。"""
+    m = re.search(r"Drive 根夾\s*(\S+?)[｜|]", out)
+    return m.group(1) if m else None
+
+
+def parse_upload_dry_new(out):
+    """dry-run 輸出「[<夾名>] （dry-run）會建新夾，上傳 N 檔」→ 要新建的夾名清單。"""
+    return re.findall(r"\[([^\]]+)\] （dry-run）會建新夾", out)
+
+
+def parse_upload_new_fid(out, did):
+    """真上傳輸出「  · <夾名>  <folderId>  → <權限說明>」→ 該夾的 folderId（夾已存在時沒有這行，回 None）。"""
+    m = re.search(rf"·\s*{re.escape(did)}\s+(\S+)\s+→", out)
+    return m.group(1) if m else None
+
+
 def backfill_markers(cc, n):
     return f"<!-- run_batch:{cc}-b{n}:start -->", f"<!-- run_batch:{cc}-b{n}:end -->"
 
@@ -190,25 +234,22 @@ class Chain:
         rc, out = self.sh("upload_dry", base + ["--dry-run"], 900)
         if rc != 0:
             raise StepFail(f"upload --dry-run rc={rc}：{out[-200:]}")
-        mr = re.search(r"Drive 根夾\s*(\S+?)[｜|]", out)
-        if not mr or mr.group(1) != root:
-            raise StepFail(f"根夾 ID 與腳本 DRIVE_ROOT 不符（印出 {mr.group(1) if mr else '無'}、DRIVE_ROOT {root}）→ 不新建，該區 NEEDS_REVIEW")
-        newf = re.findall(r"\[([^\]]+)\] （dry-run）會建新夾", out)
+        printed_root = parse_upload_root(out)
+        if printed_root != root:
+            raise StepFail(f"根夾 ID 與腳本 DRIVE_ROOT 不符（印出 {printed_root or '無'}、DRIVE_ROOT {root}）→ 不新建，該區 NEEDS_REVIEW")
+        newf = parse_upload_dry_new(out)
         if [x for x in newf if x != did]:
             raise StepFail(f"dry-run 要求建的夾不只 <{did}>：{newf}")
         rc, out = self.sh("upload", base, 3600)
         if rc != 0:
             raise StepFail(f"upload rc={rc}：{out[-300:]}")
-        fid = None
-        mf = re.search(rf"·\s*{re.escape(did)}\s+(\S+)\s+→", out)
-        if mf:
-            fid = mf.group(1)
-        else:   # 夾已存在（重跑）：以根夾＋夾名查
+        fid = parse_upload_new_fid(out, did)
+        if not fid:   # 夾已存在（重跑）：以根夾＋夾名查
             q = f"name = '{did}' and '{root}' in parents and trashed = false"
             rc2, o2 = self.sh("gws_list", ["/opt/homebrew/bin/gws", "drive", "files", "list", "--params",
                                            json.dumps({"q": q, "fields": "files(id,name)"})], 120)
             try:
-                fs = json.loads(o2[o2.index("{"):]).get("files", [])
+                fs = json_from(o2, "{").get("files", [])
             except (ValueError, json.JSONDecodeError):
                 fs = []
             if rc2 != 0 or len(fs) != 1:
@@ -217,7 +258,7 @@ class Chain:
         rc, o3 = self.sh("gws_get", ["/opt/homebrew/bin/gws", "drive", "files", "get", "--params",
                                      json.dumps({"fileId": fid, "fields": "id,name,trashed,parents"})], 120)
         try:
-            info = json.loads(o3[o3.index("{"):])
+            info = json_from(o3, "{")
         except (ValueError, json.JSONDecodeError):
             raise StepFail(f"gws 回查輸出讀不了（rc={rc}）：{o3[-150:]}")
         if info.get("name") != did or info.get("trashed") or root not in (info.get("parents") or []):
@@ -302,10 +343,9 @@ class Chain:
     def step_status(self, ids):
         rc, out = self.sh("towns_status_json", [self.py, "scripts/towns_status.py", self.cfg["county"], "--json"], 300)
         try:
-            data = json.loads(out[out.index("["):])
-        except (ValueError, json.JSONDecodeError):
+            units = towns_units(out)
+        except (ValueError, json.JSONDecodeError, KeyError, TypeError):
             raise StepFail(f"towns_status --json 讀不了（rc={rc}）")
-        units = {u["id"]: u for c in data for u in c.get("units", [])}
         bad = {}
         for d in self.live():
             u = units.get(d["id"])
@@ -315,8 +355,8 @@ class Chain:
         # --check-images 沒有 sys.exit、整張輸出裡 ✗ 行印的是區名不是 id，所以改吃 --json：unit 的 done／images_bad 才是可靠訊號
         rc, out = self.sh("check_images", [self.py, "scripts/towns_status.py", self.cfg["county"], "--check-images", "--json"], 3600)
         try:
-            cunits = {u["id"]: u for c in json.loads(out[out.index("["):]) for u in c.get("units", [])}
-        except (ValueError, json.JSONDecodeError):
+            cunits = towns_units(out)
+        except (ValueError, json.JSONDecodeError, KeyError, TypeError):
             raise StepFail(f"towns_status --check-images --json 讀不了（rc={rc}）：{out[-150:]}")
         for d in self.live():
             u = cunits.get(d["id"])
