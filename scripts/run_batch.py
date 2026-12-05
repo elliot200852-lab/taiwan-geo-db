@@ -22,7 +22,7 @@ done_batches、pending_batches、page_ids…），本腳本另讀這些選用欄
   xref:                          site_xref 用的各區別名／詞／同名詞（沒給＝別名預設由區名去尾）
     guishan: {aliases: "龜山,龜崙", terms: "龜崙嶺,壽山巖", homonyms: "宜蘭龜山島,左營龜山,新店龜山"}
   run:                           覆寫預設上限（預設值見 DEFAULTS；步數＝規格 §6-1 的實測×約 3 倍、牆鐘 120／寫作 180 分鐘）
-    max_turns: {redteam: 150, write: 200}
+    max_turns: {redteam: 150, write: 260}
     timeout_min: {write: 180}
     autocompact: {opus: 300000, sonnet: 200000}
     models: {write: opus}        階段→型號別名
@@ -107,7 +107,7 @@ COMMONS_BACKFILL_TIMEOUT_S = 3000     # 補抓一次的外層逾時：600＋1800
 
 # 步數＝規格 §6-1（實測最大請求數×約 3 倍）；牆鐘＝寫作 180、其餘 120 分鐘（批 5 實測耗時×3，最低 60）
 DEFAULTS = {
-    "max_turns": {"brief_batch": 80, "redteam": 150, "slots": 80, "slotsbatch": 80, "write": 200, "fix": 80, "check": 150,
+    "max_turns": {"brief_batch": 80, "redteam": 150, "slots": 80, "slotsbatch": 80, "write": 260, "fix": 80, "check": 150,
                   "accept": 150, "hero": 60, "final": 150, "lessons": 60},
     "timeout_min": {"write": 180},
     "timeout_default_min": 120,
@@ -128,7 +128,8 @@ SHELL_TOOLS = (BASE_TOOLS + ",Bash(curl *)," + ",".join(f"Bash(.venv/bin/python3
                f"Bash(python3 {TCMB} *),Bash(python3 ~/MyWork/david-workspace/teacheros/setup/scripts/tcmb-search.py *),WebSearch,WebFetch")
 # 最後驗收：看主對話修正（git diff／log，唯讀）與回查 Drive 新夾（gws files get，唯讀）
 FINAL_TOOLS = SHELL_TOOLS + ",Bash(git diff *),Bash(git log *),Bash(/opt/homebrew/bin/gws drive files get *),Bash(gws drive files get *)"
-STAGE_TOOLS = {"brief_batch": BASE_TOOLS, "slots": BASE_TOOLS, "slotsbatch": BASE_TOOLS, "hero": BASE_TOOLS, "redteam": SHELL_TOOLS,
+SLOT_TOOLS = BASE_TOOLS + ",Bash(wc *),Bash(grep *)"   # 填槽要自己量派工單位元組（brief_lint 有體積上限）；批 6 觀音沒有 wc 可用、盲改三次都超 770 bytes
+STAGE_TOOLS = {"brief_batch": SLOT_TOOLS, "slots": SLOT_TOOLS, "slotsbatch": SLOT_TOOLS, "hero": BASE_TOOLS, "redteam": SHELL_TOOLS,
                "write": SHELL_TOOLS, "fix": SHELL_TOOLS, "check": SHELL_TOOLS, "accept": SHELL_TOOLS, "final": FINAL_TOOLS,
                "lessons": BASE_TOOLS + ",Bash(wc *),Bash(grep *)"}
 SELFTEST_SCRIPTS = ["geo_collect", "spec_pack", "site_xref", "fill_brief", "brief_lint", "page_gate", "plan_patch", "chain_run", "geo_peek"]
@@ -612,6 +613,8 @@ class Batch:
     # ---- 模型呼叫 ----------------------------------------------------------
     PREAMBLE = ("你是「認識台灣」批次產線的窄任務 worker，由 run_batch.py 無頭呼叫，沒有人會回答你的問題。規則：不問問題、不停下來等人；"
                 "不 commit、不 push、不 git add、不派 subagent、不刪檔（暫存只准 trash 自己建的）；只寫本任務列出的輸出檔；"
+                "Bash 只放行白名單裡的單一指令：一次一條、用絕對路徑，不要 cd、不要用 ; 或 && 串接、不要 for／awk／echo／python3 -c／heredoc（整條會被拒絕、白耗一步）；"
+                "被拒絕就改用 Read／Grep／Edit／Write，不要換寫法重試；"
                 "cwd＝{tree}，Python 一律 .venv/bin/python3；讀不到或做不到的就在輸出檔裡寫明，不編造；"
                 "撞步數或時間上限前先把已完成的部分寫進輸出檔（但驗收類任務的 `VERDICT <slug>: GO|NO-GO` 行只在全部驗完之後一次寫；中途草稿、未驗完時一律不寫 VERDICT 行，寧可沒有）。{notes}\n\n")
 
@@ -1648,7 +1651,8 @@ class Batch:
             def prompt2(i, prev):
                 p = (f"任務：{task}\n派工單 {', '.join(str(b) for b in briefs)} 裡還有 fill_brief 無法處理的裸「【填】」儲存格（表格欄或條目；不是「【填：…】」槽）。"
                      "用 Edit 就地改這些檔，把每個「【填】」換成實際內容（依據讀檔所得；沒有就寫「無」並說明，不留「【填」二字）。殘留如下：\n" + "\n".join(res[:60]) +
-                     f"\n讀這些輸入：{self.slot_inputs(slug)}")
+                     f"\n讀這些輸入：{self.slot_inputs(slug)}" + self.budget_text(templates, slug) +
+                     "\n每格一句、能短就短（來源只給出處與關鍵字）；改完用 `wc -c <派工單絕對路徑>` 量一次，超過上限就把自己填的再壓短。")
                 return p + (f"\n\n上一輪沒過：{prev}" if prev else "")
 
             def residue_gate():
@@ -1674,8 +1678,9 @@ class Batch:
             return (f"任務：{task}\n派工單 {', '.join(str(b) for b in briefs)} 沒過 brief_lint。lint 輸出如下（FAIL 項必修；REVIEW 項只在確實是殘留時修）：\n" +
                     "\n".join(fails)[:6000] + self.budget_text(templates, slug) +
                     "\n用 Edit 就地改這些派工單，只動你填的內容（縮短過長的槽值、改掉命中行）；範本本身的驗證、品質、禁止類規則句一條都不准刪；"
-                    "超過體積就把你自己填的內容壓短，不得刪範本規則。改完存檔即可（體積由 lint 閘量）。")
-        ok, d, o = self.model_loop(slug, sname + "_lint", mkey, prompt, lint_gate, rounds=1, extra={"briefs": [str(b) for b in briefs]})
+                    "超過體積就把你自己填的內容壓短，不得刪範本規則。" + self.over_text(templates, slug) +
+                    "改完用 `wc -c <派工單絕對路徑>` 自己量，低於上限才結束（lint 閘會再量一次）。")
+        ok, d, o = self.model_loop(slug, sname + "_lint", mkey, prompt, lint_gate, rounds=2, extra={"briefs": [str(b) for b in briefs]})
         self.led.update(slug, sname + "_lint", state=DONE if ok else NR)
         return ok, d
 
@@ -1694,6 +1699,16 @@ class Batch:
         base.update(cfg.get("size_kb") or {})
         kb = int(cfg.get("kb") or 1000)
         return {k: int(v) * kb for k, v in base.items()}
+
+    def over_text(self, templates, slug):
+        """超過體積上限的派工單：講明現在幾 bytes、至少要減多少（多留 500 餘裕；中文一字 3 bytes）。沒有超的回空字串。"""
+        lim, rows = self.size_limits(), []
+        for t in templates:
+            role, p = self.ROLE_OF.get(t), self.brief_path(t, slug)
+            if role and p.exists() and len(p.read_bytes()) > lim[role]:
+                n = len(p.read_bytes())
+                rows.append(f"{p} 現在 {n:,} bytes、上限 {lim[role]:,}：至少減 {n - lim[role] + 500:,} bytes（約 {(n - lim[role] + 500) // 3 + 1:,} 個中文字）")
+        return ("體積超限：" + "；".join(rows) + "。") if rows else ""
 
     def budget_text(self, templates, slug):
         """填槽 prompt 的體積預算：每份派工單的上限、機械槽填完後已用、剩餘。只列有上限的區單。"""
@@ -3264,7 +3279,7 @@ def selftest():
     env = b.model_env("a", "write", 1)
     check("env：LINE_CHAT_CHANNEL 有、ANTHROPIC_API_KEY 被移除", env.get("LINE_CHAT_CHANNEL") == "geo-batch" and "ANTHROPIC_API_KEY" not in env)
     del os.environ["ANTHROPIC_API_KEY"]
-    check("預設上限＝規格值", b.mcfg("write")["turns"] == 200 and b.mcfg("write")["timeout_s"] == 180 * 60 and b.mcfg("check")["timeout_s"] == 120 * 60
+    check("預設上限＝規格值", b.mcfg("write")["turns"] == 260 and b.mcfg("write")["timeout_s"] == 180 * 60 and b.mcfg("check")["timeout_s"] == 120 * 60
           and b.mcfg("write")["autocompact"] == 300000 and b.mcfg("check")["autocompact"] == 200000)
     # 3) 台帳：RUNNING→PENDING、原子寫
     with tempfile.TemporaryDirectory(prefix="rb_st_") as tmp:
