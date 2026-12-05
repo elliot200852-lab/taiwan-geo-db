@@ -76,6 +76,10 @@ cd ~/MyWork/taiwan-geo-db
 - 2026-12-05：**批 5 上線＝9/13**（新屋・龜山；首批照 BATCH-RUNBOOK）：commit 0f06aa0（prep 回改計畫）＋106662f（兩頁）＋61721ee（最後驗收定點修：龜山桃園灌區面積主詞、新屋古物文號與開墾主詞）；CI run 47398710677 綠；兩頁與 hero live 200、〈桃園市〉轄區列「9 / 13」、live 已含定點修句；`verify_live_images` 2283 張只剩既有 29 張「大小不符」、本批零問題；`towns_status.py taoyuan --check-images`「總計：9／13」。最後驗收 NO-GO（龜山高 1、新屋中 2）→ 定點修 GO。LESSONS 已併（再犯 L02／L17／L32／L36／L48／L57／L64；新增 L84–L87；L56→L57、L70→L71 合併；49,977 B）；範本依本批不順 8 條微調（RUNBOOK 修訂 2026-12-05）。額度（批 5）：批級填單 Sonnet 41k＋39k｜prep Sonnet 140k＋115k｜寫作 Opus 111k＋71k｜查核 Sonnet 119k＋97k｜fresh Sonnet 115k｜機械鏈 Sonnet 122k｜Opus 最後驗收 126k｜收教訓 Sonnet 125k（合計約 1.22M，不含主對話）。
   **接力暫停**（沿用批 4 David 指示）：不開新 session；David 再說「桃園區下一批」或「認識臺灣地理下一批」（自動流程見 BATCH-RUNBOOK 最上方）才接批 6（平鎮・觀音；觀音 prep 先查 §4-C 18① 藻礁接續公告）。
 
+<!-- run_batch:ty-b6:start -->
+- 2026-12-05：**批 6 平鎮區、觀音區 commit＝11/13**（run_batch 機械產生；上線後轄區列計數、頁＋hero 同一 commit）。平鎮區：字數 4729／教學 36.2%／圖 6／源 22／fact_gate ✓ 77 條全部指得到／查核 高0中1低3／fresh GO（r0）／最後驗收 GO（r0）；觀音區：字數 5322／教學 36.3%／圖 7／源 24／fact_gate ✓ 83 條全部指得到／查核 高1中2低10／fresh GO（r0）／最後驗收 GO（r1）。派工單＝`~/MyWork/_workspace/geo-ty-b6/briefs/`（本批工作夾）。額度：見該夾 SUMMARY.md。
+<!-- run_batch:ty-b6:end -->
+
 ## 0-TC. 臺中批（29 區）
 
 - **計畫**＝`docs/taichung-writing-plan.md`（主軸 §2、排批 §3＝3 session／15 批：14 批×2 區＋批 3 和平單區、口徑 §4、`towns:` 29 條 §6、人口面積 §7＝人口鎖 2026-08 民政局、面積 2017-08 民政局）。

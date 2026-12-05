@@ -1225,6 +1225,12 @@
       "type": "區"
     },
     {
+      "id": "taoyuan-guanyin",
+      "name": "觀音區",
+      "county": "桃園市",
+      "type": "區"
+    },
+    {
       "id": "taoyuan-guishan",
       "name": "龜山區",
       "county": "桃園市",
@@ -1239,6 +1245,12 @@
     {
       "id": "taoyuan-luzhu",
       "name": "蘆竹區",
+      "county": "桃園市",
+      "type": "區"
+    },
+    {
+      "id": "taoyuan-pingzhen",
+      "name": "平鎮區",
       "county": "桃園市",
       "type": "區"
     },
