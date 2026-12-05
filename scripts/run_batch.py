@@ -884,6 +884,8 @@ class Batch:
         r = run_proc(["git", "ls-files", "--error-unmatch", str(p)], self.tree, 30)
         return r.rc == 0
 
+    RETRY_BATCH_STAGES = ("chain",)   # 批級階段裡可以用 --retry-nr 重做的：機械鏈的整批錯誤（批 6：驗圖時站方 429 一張舊區的圖 → 兩區已寫好、驗收過的頁一起被擱下）
+
     def retry_nr(self):
         """--retry-nr（由人決定才加；對話不自行重跑）：把 NEEDS_REVIEW 的區從「卡住的那個階段」重設為 PENDING，quarantine 裡該區的檔搬回原位。
         兩段式：先全部檢查（任何一區不能安全重設、或任何一個檔搬不回＝整個報錯、什麼都不動），都過了才動。回 (ok, 訊息)。"""
@@ -897,7 +899,8 @@ class Batch:
         for sl in nrs:
             d = self.led.dist(sl)
             ns = d.get("nr_stage")
-            if not (ns and isinstance(d.get(ns), dict) and d[ns].get("state") == NR):
+            batch_level = ns in self.RETRY_BATCH_STAGES and self.led.stage(None, ns)["state"] == NR
+            if not batch_level and not (ns and isinstance(d.get(ns), dict) and d[ns].get("state") == NR):
                 problems.append(f"{sl}：卡住的階段 {ns!r} 不是這區自己的階段紀錄（整批作廢或批級階段），不能自動重設，需人工")
                 continue
             moves = []
@@ -948,7 +951,10 @@ class Batch:
                 for k in ("nr_stage", "nr_reason", "quarantined"):
                     d.pop(k, None)
                 self.led.save()
-            self.led.update(sl, ns, state=PENDING, attempts=0, error=None, session_ids=[])
+            if ns in self.RETRY_BATCH_STAGES and not isinstance(self.led.dist(sl).get(ns), dict):
+                self.led.update(None, ns, state=PENDING, attempts=0, error=None, session_ids=[])     # 批級階段（機械鏈）整批錯誤：重設批級那一格，各區自己的階段都還是 DONE
+            else:
+                self.led.update(sl, ns, state=PENDING, attempts=0, error=None, session_ids=[])
             self.event(sl, ns, "retry_nr")
             self.log(f"  --retry-nr：{sl} 從 {ns} 重設為 PENDING（搬回 {len(moves)} 項）")
         self.led.note("--retry-nr：" + "、".join(f"{sl}@{ns}" for sl, ns, _, _ in plan))

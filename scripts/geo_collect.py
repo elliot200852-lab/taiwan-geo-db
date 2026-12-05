@@ -879,7 +879,10 @@ class CommonsGate:
     sleep／clock／http 可注入：selftest 不真等、不連網。沒有鎖檔可用（目錄不可寫）時退回行程內記憶，
     只失去跨行程，仍保有間隔與冷卻，並記 lock_error。"""
 
-    def __init__(self, dl=None, max_single=None, max_total=None, gap=None, lock_path=None, sleep=None, clock=None, http=None):
+    def __init__(self, dl=None, max_single=None, max_total=None, gap=None, lock_path=None, sleep=None, clock=None, http=None,
+                 max_tries=None, sticky_tries=True):
+        self.max_tries = int(max_tries or COMMONS_MAX_TRIES)   # 同一請求連吃限流幾次就放掉這個請求
+        self.sticky_tries = sticky_tries                        # False＝只放掉這一個請求、之後的照發（towns_status 驗圖用：一張還沒生好的縮圖不該讓後面全部不驗）
         self.dl = dl
         self.max_single = COMMONS_WAIT_SINGLE_S if max_single is None else max_single
         self.max_total = COMMONS_WAIT_TOTAL_S if max_total is None else max_total
@@ -935,7 +938,7 @@ class CommonsGate:
         if self.gave_up:
             return -429, 0, "gate-gave-up"
         hdr = hdr or Path(str(path) + ".hdr")
-        for _ in range(COMMONS_MAX_TRIES):
+        for _ in range(self.max_tries):
             wait = 0.0
             with self._locked() as st:
                 now = self.clock()
@@ -966,7 +969,8 @@ class CommonsGate:
                 return -429, 0, "wait-exceeds-total-cap"
             self.sleep(wait)
             self.waited += wait
-        self.gave_up = f"同一請求連吃 {COMMONS_MAX_TRIES} 次限流"
+        if self.sticky_tries:
+            self.gave_up = f"同一請求連吃 {self.max_tries} 次限流"
         return -429, 0, "too-many-tries"
 
     def summary(self):

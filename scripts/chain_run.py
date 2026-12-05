@@ -363,6 +363,9 @@ class Chain:
             if not u or u.get("images_bad") or not u.get("done"):
                 why = "；".join((u or {}).get("images_bad") or [str((u or {}).get("blocked_at") or "無此頁")])
                 bad.setdefault(d["slug"], f"check-images：{why[:120]}")
+        unv = [f"{k} {x}" for k, u in cunits.items() for x in (u.get("images_unverified") or [])]
+        if unv:                                              # 站方限流、等過冷卻仍沒驗到：不是壞圖、不擋；記下來給人看（本批的圖前一步 fetch 已實際下載過）
+            self.res["review"].append(f"驗圖時被 Wikimedia 限流、{len(unv)} 張沒驗到（不擋）：" + "；".join(unv[:5]) + (" …" if len(unv) > 5 else ""))
         done_n = sum(1 for u in cunits.values() if u.get("done"))
         want = (self.cfg["expected_done_before"] + len(ids), self.cfg["total"])
         if bad:

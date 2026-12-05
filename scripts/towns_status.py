@@ -143,6 +143,32 @@ def probe_url(url, tries=5):
     return False, last
 
 
+def _is_wikimedia(url):
+    return bool(re.match(r"https?://[^/]*\.wikimedia\.org/", url or ""))
+
+
+def _commons_gate():
+    """geo_collect 的 CommonsGate：全機共用檔案鎖、請求間隔 ≥3.1 秒、429 依 Retry-After 等（有上限）。
+    驗圖原本 3 條線同時打 upload.wikimedia.org、退避最多 62 秒：批 6 就在這裡被一張舊區的圖 429 擋掉整批。"""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import geo_collect
+    return geo_collect.CommonsGate(max_tries=4, sticky_tries=False)   # 一張圖連吃 4 次（約 45 秒）就先跳過，最後再補驗一輪
+
+
+def probe_wikimedia(url, gate, tmp=None):
+    """回 (ok, 描述)。ok＝True 通過｜False 壞圖（非 200）｜None＝限流到上限仍沒驗到（不算壞圖，另記未驗）。"""
+    import tempfile
+    with tempfile.TemporaryDirectory() as td:
+        code, rc, err = gate.request(url, Path(tmp or td) / "probe.bin", mt=25, head=True)
+    if code == 200:
+        return True, "200"
+    if code in (429, -429):
+        return None, f"429，{gate.summary().get('gave_up') or '連續限流，已跳過'}"
+    if code in (0, 503):                                # 連線逾時或站方暫時不可用：退回一般探測再試（含原本的短退避）
+        return probe_url(url)
+    return False, f"{code} {err or ''}".strip()
+
+
 DUP_BASELINE = ROOT / "docs" / "image-url-dup-baseline.txt"
 
 
@@ -197,9 +223,20 @@ def check_images(units):
                 jobs.append((u, i, img["url"]))
     if not jobs:
         return
+    wm = [j for j in jobs if _is_wikimedia(j[2])]
+    other = [j for j in jobs if not _is_wikimedia(j[2])]
     with ThreadPoolExecutor(max_workers=3) as pool:   # 併發壓低，別自己把自己限流
-        results = list(pool.map(lambda j: probe_url(j[2]), jobs))
-    for (u, i, url), (ok, desc) in zip(jobs, results):
+        results = list(pool.map(lambda j: probe_url(j[2]), other))
+    gate = _commons_gate()
+    wres = [probe_wikimedia(j[2], gate) for j in wm]       # Wikimedia 一張一張排隊（全機共用同一把鎖與冷卻），不併發
+    for k, (ok, _d) in enumerate(wres):                    # 沒驗到的補驗一輪：實測（批 6）多半是縮圖還沒生好，隔一兩分鐘就回 200
+        if ok is None and not gate.gave_up:
+            wres[k] = probe_wikimedia(wm[k][2], gate)
+    results += wres
+    for (u, i, url), (ok, desc) in zip(other + wm, results):
+        if ok is None:                                 # 站方限流、等過冷卻仍沒輪到：沒驗到，不是壞圖（見 probe_url 的坑 2）
+            u["images_unverified"].append(f"#{i}: 站方限流未驗（{desc}）")
+            continue
         if not ok:
             u["images_bad"].append(f"#{i}: URL 不可用（{desc}）")
             u["done"] = False
@@ -210,7 +247,7 @@ def unit_report(pid, name_hint, md_path):
     """回傳一個單元的狀態 dict。md_path 不存在 → 尚未開始。"""
     r = {"id": pid, "name": name_hint, "md": None, "done": False, "blocked_at": None,
          "chars": 0, "teach_chars": 0, "teach_ratio": 0, "lede_chars": 0,
-         "ai_prose": [], "images": 0, "images_bad": [], "sources": 0,
+         "ai_prose": [], "images": 0, "images_bad": [], "images_unverified": [], "sources": 0,
          "page": (PAGES / f"{pid}.html").exists(),
          "hero": (HERO / f"{pid}.webp").exists(), "hero_off": False, "notes": []}
 
