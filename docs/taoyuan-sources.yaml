@@ -1,0 +1,45 @@
+# 桃園市 geo_collect.py 的資料來源設定（SSOT 仍是 docs/taoyuan-writing-plan.md §7；本檔把網址機讀化）
+# 改月份、換資料集時兩處一起改。欄位意義見 scripts/geo_collect.py 檔頭。
+county: taoyuan
+city_name: 桃園市
+plan: docs/taoyuan-writing-plan.md          # 關鍵詞定位從這份挑「提到本區的行」
+
+population:
+  label: 桃園市政府民政局（政府資料開放平臺資料集 168351）
+  month: "2026-10"                          # 全 13 頁月份鎖死，批與批之間不換月
+  csv_url: https://opendata.tycg.gov.tw/api/dataset/45882a42-4eea-4568-a4cc-f031b1d18418/resource/b02ddae6-1610-47b8-8312-a1b95be38b27/download
+  encoding: utf-8-sig
+  # 每區男、女各一列；人口數兩列相加；戶數與里鄰數只在男那列
+  cols: {district: 區域別, sex: 性別, pop: 人口數, households: 戶數, li_now: 村里數現有門牌, li_reg: 村里數戶籍登記, lin_now: 鄰數現有門牌, lin_reg: 鄰數戶籍登記}
+
+area:
+  label: 內政部戶政司〈表六 各縣市鄉鎮市區土地面積及人口密度〉114 年底
+  year_end: "2025-12"
+  xls_url: https://www.ris.gov.tw/info-popudata/app/awFastDownload/file/y0s6-00000.xls/y0s6/00000/
+  sheet: "114"                              # 工作表名；找不到就用第一張
+
+# 不得抓的站（計畫規定）；已知會 403 或 SPA 的站（只標「無法覆核」，不偽裝 UA）
+blocked_hosts: [tcmb.culture.tw]
+known_hard_hosts: [nchdb.boch.gov.tw, moeaidb.gov.tw]
+
+# 區公所首頁連結文字含這些詞就一併抓（最多 8 頁）
+office_link_keywords: [認識本區, 沿革, 地名, 區域特色, 歷史, 地理, 行政區域]
+
+# commons_categories＝Commons 分類名（實查 Guishan、Luzhu 為「X District, Taoyuan」；其餘照同一命名慣例推，不存在的腳本會在備註列出）
+# lat/lon＝區中心概略座標（只給 Commons 座標周邊查詢用，不是官方座標）
+# office_pages＝cp.aspx?n= 的頁號（取自計畫 §7 各批實例）；空清單＝只靠首頁連結發現
+# office_host_verified:false＝網域是照命名慣例推的，沒實查過
+districts:
+  taoyuan-district: {name: 桃園區, en: Taoyuan District, office_host: www.tao.tycg.gov.tw, office_pages: [6261, 6262, 6263, 6270, 6271, 6272, 6274], lat: 24.9937, lon: 121.3009, commons_categories: ["Category:Taoyuan District, Taoyuan", "Category:Taoyuan District"]}
+  zhongli:   {name: 中壢區, en: Zhongli District, office_host: www.zhongli.tycg.gov.tw, office_pages: [6356, 6357, 6359, 6360, 6367], lat: 24.9654, lon: 121.2243, commons_categories: ["Category:Zhongli District, Taoyuan", "Category:Zhongli District"]}
+  daxi:      {name: 大溪區, en: Daxi District, office_host: www.daxi.tycg.gov.tw, office_pages: [7509, 7510, 7511, 7518], lat: 24.8806, lon: 121.2866, commons_categories: ["Category:Daxi District, Taoyuan", "Category:Daxi District"]}
+  yangmei:   {name: 楊梅區, en: Yangmei District, office_host: www.yangmei.tycg.gov.tw, office_host_verified: false, office_pages: [], lat: 24.9077, lon: 121.1458, commons_categories: ["Category:Yangmei District, Taoyuan", "Category:Yangmei District"]}
+  luzhu:     {name: 蘆竹區, en: Luzhu District, office_host: www.luzhu.tycg.gov.tw, office_pages: [6578, 6579, 6580], lat: 25.0457, lon: 121.2917, commons_categories: ["Category:Luzhu District, Taoyuan", "Category:Luzhu District"]}
+  dayuan:    {name: 大園區, en: Dayuan District, office_host: www.dayuan.tycg.gov.tw, office_pages: [7610, 7611, 7618, 7619], lat: 25.0645, lon: 121.2013, commons_categories: ["Category:Dayuan District, Taoyuan", "Category:Dayuan District"]}
+  guishan:   {name: 龜山區, en: Guishan District, office_host: www.guishan.tycg.gov.tw, office_pages: [7686, 7692], lat: 25.0222, lon: 121.3379, aliases: [龜崙, 龜崙社, 龜崙嶺], commons_categories: ["Category:Guishan District, Taoyuan", "Category:Guishan District"]}
+  bade:      {name: 八德區, en: Bade District, office_host: www.bade.tycg.gov.tw, office_host_verified: false, office_pages: [], lat: 24.9531, lon: 121.2845, commons_categories: ["Category:Bade District, Taoyuan", "Category:Bade District"]}
+  longtan:   {name: 龍潭區, en: Longtan District, office_host: www.longtan.tycg.gov.tw, office_pages: [6982, 6983, 6985, 6987], lat: 24.8636, lon: 121.2166, commons_categories: ["Category:Longtan District, Taoyuan", "Category:Longtan District"]}
+  pingzhen:  {name: 平鎮區, en: Pingzhen District, office_host: www.pingzhen.tycg.gov.tw, office_pages: [7196], lat: 24.9459, lon: 121.2186, commons_categories: ["Category:Pingzhen District, Taoyuan", "Category:Pingzhen District"]}
+  xinwu:     {name: 新屋區, en: Xinwu District, office_host: www.xinwu.tycg.gov.tw, office_pages: [6658, 6659, 6660], lat: 24.9718, lon: 121.1051, commons_categories: ["Category:Xinwu District, Taoyuan", "Category:Xinwu District"]}
+  guanyin:   {name: 觀音區, en: Guanyin District, office_host: www.guanyin.tycg.gov.tw, office_pages: [6884], lat: 25.0332, lon: 121.0773, commons_categories: ["Category:Guanyin District, Taoyuan"]}
+  fuxing:    {name: 復興區, en: Fuxing District, office_host: www.fuxing.tycg.gov.tw, office_pages: [7091, 7092, 7093, 7101], lat: 24.8133, lon: 121.3510, commons_categories: ["Category:Fuxing District, Taoyuan", "Category:Fuxing District"]}
