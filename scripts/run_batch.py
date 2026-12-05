@@ -2736,6 +2736,9 @@ class Batch:
             if not okr:
                 atomic_write(self.W / "exit.code", f"{EXIT_ARGS} {now()} {self.run_id}\n")
                 return EXIT_ARGS
+            ok_t, _why = self.verify_tree()
+            if ok_t:
+                self.park("stash")       # 搬回樹上的頁先收進 stash：preflight（真的 dispatch-preflight.sh 與完成數檢查）要看到乾淨的樹，通過後 unstash 放回。批 6 就卡在這：搬回的頁讓 preflight 判「git 不乾淨」
         term = self.terminal_state()
         if term:
             print(term[0])
