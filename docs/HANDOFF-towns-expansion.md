@@ -80,6 +80,10 @@ cd ~/MyWork/taiwan-geo-db
 - 2026-12-05：**批 6 平鎮區、觀音區 commit＝11/13**（run_batch 機械產生；上線後轄區列計數、頁＋hero 同一 commit）。平鎮區：字數 4729／教學 36.2%／圖 6／源 22／fact_gate ✓ 77 條全部指得到／查核 高0中1低3／fresh GO（r0）／最後驗收 GO（r0）；觀音區：字數 5322／教學 36.3%／圖 7／源 24／fact_gate ✓ 83 條全部指得到／查核 高1中2低10／fresh GO（r0）／最後驗收 GO（r1）。派工單＝`~/MyWork/_workspace/geo-ty-b6/briefs/`（本批工作夾）。額度：見該夾 SUMMARY.md。
 <!-- run_batch:ty-b6:end -->
 
+<!-- run_batch:ty-b7:start -->
+- 2026-12-06：**批 7 楊梅區、八德區 commit＝13/13**（主對話手動流程，回填由 chain_run.write_backfill 產生；上線後轄區列計數、頁＋hero 同一 commit）。楊梅區：字數 4718／教學 36.6%／圖 6／源 28／fact_gate ✓ 71 條全部指得到／查核 高0中3低8／fresh GO（r0）／最後驗收 GO（r0）；八德區：字數 4929／教學 37.0%／圖 7／源 22／fact_gate ✓ 84 條全部指得到／查核 高0中2低8／fresh GO（r0）／最後驗收 GO（r0）。派工單＝`~/MyWork/_workspace/geo-ty-b7/briefs/`（本批工作夾）。額度：見該夾 SUMMARY.md。
+<!-- run_batch:ty-b7:end -->
+
 ## 0-TC. 臺中批（29 區）
 
 - **計畫**＝`docs/taichung-writing-plan.md`（主軸 §2、排批 §3＝3 session／15 批：14 批×2 區＋批 3 和平單區、口徑 §4、`towns:` 29 條 §6、人口面積 §7＝人口鎖 2026-08 民政局、面積 2017-08 民政局）。
