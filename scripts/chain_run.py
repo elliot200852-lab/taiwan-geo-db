@@ -29,6 +29,9 @@ import yaml
 
 FATAL_RE = re.compile(r"429|403|rate.?limit|usage.?limit|quota|billing|insufficient|credit balance|支出上限|額度", re.I)
 REQUIRED_EXCLUDES = ("no people", "no text", "no logos")
+# L83：母本正文寫到族群時，hero prompt 要多帶這三個排除詞（不用單字「族」，免得誤中「家族」）
+ETHNIC_RE = re.compile(r"平埔族|原住民|凱達格蘭|泰雅|霄裡社|族群")
+ETHNIC_EXCLUDES = ("no tribal", "no totems", "no ethnic costumes")
 HERO_RELAXED = "hero 生圖不重生、不帶 --quality"
 SHARED_FILES = ["scripts/hero-prompts.yaml", "scripts/source-titles.yaml", "scripts/search-golden.json",
                 "site/img/manifest.json", "site/data/pages-index.json", "site/data/search-index.json",
@@ -173,6 +176,20 @@ class Chain:
         return [d for d in self.cfg["districts"] if self.res["districts"][d["slug"]]["ok"]]
 
     # ------------------------------------------------------------------ 每區步驟
+    def check_ethnic_excludes(self, d, prompt):
+        """L83 機械閘：母本正文出現族群詞，prompt 要含 ETHNIC_EXCLUDES，缺就 StepFail。"""
+        md = self.tree / "content" / self.cfg["county"] / f"{d['slug']}.md"
+        if not md.exists():
+            return
+        raw = md.read_text(encoding="utf-8")
+        parts = raw.split("---", 2)
+        body = parts[2] if raw.startswith("---") and len(parts) == 3 else raw
+        hits = sorted(set(ETHNIC_RE.findall(body)))
+        low = " ".join(str(prompt).split()).lower()
+        miss = [x for x in ETHNIC_EXCLUDES if x not in low]
+        if hits and miss:
+            raise StepFail(f"hero prompt 缺族群排除詞 {miss}（母本正文出現 {hits}；L83）")
+
     def step_hero_prompt(self, d):
         did = d["id"]
         hp = self.tree / "scripts" / "hero-prompts.yaml"
@@ -187,6 +204,7 @@ class Chain:
         miss = [x for x in REQUIRED_EXCLUDES if x not in low]
         if miss or len(body) < 40:
             raise StepFail(f"hero prompt 不合格（缺排除詞 {miss}，長度 {len(body)}）")
+        self.check_ethnic_excludes(d, body)
         line = f"{did}: {json.dumps(body, ensure_ascii=False)}\n"
         new = text if text.endswith("\n") else text + "\n"
         new += line
@@ -546,6 +564,25 @@ def selftest():
             return (1, "Error 429 rate limit exceeded") if tag == "hero_gen" else runner_factory()(tag, argv, cwd, timeout)
         r = run_chain(cfg, fatal_runner, lambda s: None)
         check("hero 生圖 429 → fatal", bool(r["fatal"]), str(r))
+        # L83 族群排除詞閘：正文有族群詞、prompt 缺三詞 → 該區失敗；補齊或正文只有「家族」→ 過
+        hpy = tree / "scripts" / "hero-prompts.yaml"
+        hp_clean = "a-b: \"x\"\n"  # 還原成沒有 cc-aa 的初始檔，prompt 才會重新驗
+        md_ok = md.read_text(encoding="utf-8")
+        eth = ", no tribal buildings, no totems, no ethnic costumes"
+        pf = work / "chain" / "aa-hero-prompt.txt"
+        base_p = pf.read_text(encoding="utf-8").strip()
+
+        def eth_run(body, prompt):
+            hpy.write_text(hp_clean, encoding="utf-8")
+            md.write_text(md_ok.replace("正文", body), encoding="utf-8")
+            pf.write_text(prompt + "\n", encoding="utf-8")
+            return run_chain(cfg, runner_factory(), lambda s: None)["districts"]["aa"]
+        r1 = eth_run("清代有平埔族聚落", base_p)
+        check("正文有族群詞、prompt 缺三詞 → 該區失敗", (not r1["ok"]) and "族群排除詞" in (r1["error"] or ""), str(r1))
+        r2 = eth_run("清代有平埔族聚落", base_p + eth)
+        check("正文有族群詞、prompt 三詞齊 → 過", r2["ok"], str(r2))
+        r3 = eth_run("這個家族來自南方", base_p)
+        check("正文只有「家族」（無族群詞）→ 不誤擋", r3["ok"], str(r3))
     print("SELFTEST OK" if ok else "SELFTEST FAIL")
     return 0 if ok else 1
 
