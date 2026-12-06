@@ -322,8 +322,11 @@ class Chain:
             if not (self.tree / "site" / "pages" / f"{did}.html").exists():
                 raise StepFail(f"build 後缺 site/pages/{did}.html")
         cp = self.tree / "site" / "pages" / f"{self.cfg['city_page_id']}.html"
-        want = f"{self.cfg['expected_done_before'] + len(ids)} / {self.cfg['total']}"
-        if not cp.exists() or want not in cp.read_text(encoding="utf-8"):
+        done = self.cfg['expected_done_before'] + len(ids)
+        want = f"{done} / {self.cfg['total']}"
+        # build.py 滿格時只印「N」不印「N / N」（render_town_nav）；收官批要認這個寫法（桃園批 7 撞到）
+        mark = f'tn-count">{done}</span>' if done == self.cfg['total'] else want
+        if not cp.exists() or mark not in cp.read_text(encoding="utf-8"):
             raise StepFail(f"市級頁 {cp.name} 轄區列計數不是「{want}」")
 
     def step_golden(self, ids):
