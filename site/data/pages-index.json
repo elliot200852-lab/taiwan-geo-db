@@ -1207,6 +1207,12 @@
       "type": "總覽"
     },
     {
+      "id": "taoyuan-bade",
+      "name": "八德區",
+      "county": "桃園市",
+      "type": "區"
+    },
+    {
       "id": "taoyuan-daxi",
       "name": "大溪區",
       "county": "桃園市",
@@ -1269,6 +1275,12 @@
     {
       "id": "taoyuan-xinwu",
       "name": "新屋區",
+      "county": "桃園市",
+      "type": "區"
+    },
+    {
+      "id": "taoyuan-yangmei",
+      "name": "楊梅區",
       "county": "桃園市",
       "type": "區"
     },
