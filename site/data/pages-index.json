@@ -415,10 +415,22 @@
       "type": "縣"
     },
     {
+      "id": "nantou-jiji",
+      "name": "集集鎮",
+      "county": "南投縣",
+      "type": "鎮"
+    },
+    {
       "id": "nantou",
       "name": "南投縣",
       "county": "南投縣",
       "type": "縣"
+    },
+    {
+      "id": "nantou-zhushan",
+      "name": "竹山鎮",
+      "county": "南投縣",
+      "type": "鎮"
     },
     {
       "id": "new-taipei-bali",
