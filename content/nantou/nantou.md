@@ -75,6 +75,20 @@ sources:
   - https://zh.wikipedia.org/zh-tw/%E5%87%8D%E9%A0%82%E7%83%8F%E9%BE%8D%E8%8C%B6
   - https://zh.wikipedia.org/zh-tw/%E5%9F%94%E9%87%8C%E9%85%92%E5%BB%A0
   - https://taiwan-shugakuryoko.jp/spot_central/759/
+towns:
+  - nantou-nantou
+  - nantou-caotun
+  - nantou-zhongliao
+  - nantou-guoxing
+  - nantou-mingjian
+  - nantou-jiji
+  - nantou-zhushan
+  - nantou-lugu
+  - nantou-shuili
+  - nantou-puli
+  - nantou-yuchi
+  - nantou-renai
+  - nantou-xinyi
 ---
 
 ## 定位速覽

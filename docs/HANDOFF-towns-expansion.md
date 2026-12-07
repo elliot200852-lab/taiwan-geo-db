@@ -25,6 +25,16 @@ cd ~/MyWork/taiwan-geo-db
 
 ---
 
+## 0-NT. 南投批（13 鄉鎮市）
+
+- **計畫**＝`docs/nantou-writing-plan.md`（David 2026-12-07 點名南投，說「只做一批、前面的坑要避開、做到底」；主軸 §2、排批 §3＝2 session／7 批：6 批×2＋批 4 信義單鄉、口徑 §4、`towns:` 13 條 §6〔已貼入 `nantou.md`〕、人口面積 §7＝人口鎖戶政司 m0s8 115 年 10 月、面積表六 114 年底）。事實底稿＝`~/MyWork/_workspace/geo-nt-plan/research.md`。排序草稿＝`docs/nantou-ordering-draft.md`（紀錄；與計畫不同處以計畫為準）。
+- **流程**＝`docs/BATCH-RUNBOOK.md` 手動步驟 0–14（批 1 也派 prep；不對進行中的批跑 `run_batch.py --batch`）；派工單從 `docs/batch-templates/` 填空，教訓只在 `docs/LESSONS-towns.md`（原住民族題材 L77–L83 幾乎每頁適用）。城市碼＝`nt`、縣市 id＝`nantou`；派工單夾＝`~/MyWork/_workspace/geo-nt-briefs/b<N>/`、工作夾＝`~/MyWork/_workspace/geo-nt-b<N>/`、紅隊報告＝`~/MyWork/_workspace/geo-kh-reviews/nantou-redteam-b<N>-<slug>-<日期>.md`。
+- **接力**：**暫停**（David 2026-12-07「只做一批」）——批 1（集集・竹山）上線 verify 全綠後不開新 session，只回報；David 再說「**南投區下一批**」才接批 2。
+- **在製品保護**：每批開跑前把兩頁 md＋html 寫進 `.git/info/exclude`，commit 前才移除（同 §0-TY）。
+- **南投特有坑**：①公所站多數 WAF 403（集集、竹山、南投市、中寮、魚池、水里；名間子頁；國姓 SSL 失敗）——不偽裝 UA、不繞、不加 -k，標「無法覆核」，**批 1 兩頁不准寫「公所記」**，鎮史改用縣府、BOCH、臺電、總統府等一手（計畫 §1）；②人口源 m0s8 是 **xls**（底稿 12-07 實測 `run_pop` 只吃 CSV、pop 項 PARTIAL；腳本當日有未 commit 的 xls 支援，以 `geo_collect.py` 檔頭為準），寫作端可用 xlrd 直讀；③南投市檔名 `nantou-city.md`、**id `nantou-nantou`**；④`nantou-sources.yaml` 國姓鍵 `guoshing` 與 slug `guoxing` 不一致（批 7 前改）。
+
+### 進度斷點（磁碟才是事實來源，這裡只放指標）
+
 ## 0-TY. 桃園批（13 區）
 
 - **計畫**＝`docs/taoyuan-writing-plan.md`（David 2026-11-28 點名桃園、說「升格成正式計畫，開跑」；主軸 §2、排批 §3＝2 session／7 批：6 批×2 區＋批 4 復興單區、口徑 §4、`towns:` 13 條 §6〔已貼入 `taoyuan.md`〕、人口面積 §7＝人口鎖民政局 115 年 10 月、面積表六 114 年底）。事實底稿＝`~/MyWork/_workspace/geo-ty-plan/research.md`。排序草稿＝`docs/taoyuan-ordering-draft.md`（紀錄）。

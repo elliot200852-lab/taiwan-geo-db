@@ -1,0 +1,50 @@
+# 南投縣 geo_collect.py 的資料來源設定（底稿見 _workspace/geo-nt-plan/research.md §A1–A4；2026-12-07 實查、同日重探更新）
+# 用法同桃園：--county nantou --sources 本檔（預設即 docs/nantou-sources.yaml）。欄位意義見 scripts/geo_collect.py 檔頭。
+# 人口源是「內政部戶政司月報 m0s8 xls」：run_pop 以 format: xls 讀（xls_cols 為欄序號）；此表無里、鄰數 → 輸出 None（不編）。
+# 公所站多數擋爬蟲：標 office_blocked 的區不發請求、office 項記 BLOCKED（附原因；不算失敗）。不偽裝 UA、不繞。
+county: nantou
+city_name: 南投縣
+plan: docs/nantou-writing-plan.md           # 尚未存在；kw 項會因此失敗（預期，主 agent 寫完該檔即可）
+
+population:
+  label: 內政部戶政司〈現住人口數按性別及鄉鎮市區〉民國 115 年 10 月底（m0s8 月報 xls）
+  month: "2026-10"                          # 全 13 頁月份鎖死；115 年 10 月底。換月＝改 xls_url 的 11510 與此欄
+  format: xls
+  xls_url: https://www.ris.gov.tw/info-popudata/app/awFastDownload/file/m0s8-11510.xls/m0s8/11510/
+  sheet: 南投縣                             # 工作表；前 3 列是表頭、第 4 列是縣合計（腳本自動略過）；列名可帶 ※
+  xls_cols: {district: 0, households: 1, pop: 2, male: 3, female: 4}   # 欄序號（0 起算）：區域別｜戶數｜人口計｜男｜女
+  # 里數另有來源：戶政司 open API ODRP014（村里別戶數及人口，115-10），腳本未接；鄰數兩源皆無【查無】→ li／lin 一律 None
+  # https://www.ris.gov.tw/rs-opendata/api/v1/datastore/ODRP014/11510?COUNTY=南投縣&PAGE=1
+
+area:
+  label: 內政部戶政司〈表六 各縣市鄉鎮市區土地面積及人口密度〉114 年底
+  year_end: "2025-12"
+  xls_url: https://www.ris.gov.tw/info-popudata/app/awFastDownload/file/y0s6-00000.xls/y0s6/00000/
+  sheet: "114"
+
+blocked_hosts: [tcmb.culture.tw]
+known_hard_hosts: [nchdb.boch.gov.tw, moeaidb.gov.tw, www.jiji.gov.tw, www.zhushan.gov.tw, www.ntc.gov.tw, www.shli.gov.tw, www.yuchih.gov.tw, chungliao.nantou.gov.tw, www.mnjn.gov.tw, www.guoshing.gov.tw, www.puli.gov.tw]
+
+office_link_keywords: [沿革, 簡介, 歷史, 地理, 行政區, 認識, 地名, 文化, 特色]
+
+# office_pages 現行腳本整數＝桃園式 cp.aspx?n=；南投各鄉鎮 CMS 路徑不同，故一律空清單，改走「首頁連結關鍵字」，實測頁寫在各列註解。
+# office 狀態（2026-12-07 兩次探測）：
+#   BLOCKED（標 office_blocked）：南投市、名間、集集、中寮、魚池、水里＝WAF 403（signature 型）；國姓＝SSL 憑證驗證失敗（curl rc=60，不加 -k）
+#   竹山：首頁 12-07 重探 200（僅導覽）、內頁（/1475/…）全 403 WAF → 不預標；腳本執行時判成 BLOCKED（首頁可讀、內頁全被擋）
+#   埔里：首頁 302 迴圈（ASP.NET 要 cookie）→ 腳本遇 rc=47 自動開 cookie jar（curl -c/-b 暫存檔）重試，實測可進（慢，約 12 秒）；不預標
+#   可讀（200）：草屯、鹿谷、信義（內文疑 JS 載入）、仁愛
+districts:
+  # key=slug（id 為 nantou-nantou，比照 hualien-city→hualien-hualien）
+  nantou-city: {name: 南投市, en: Nantou City, office_host: www.ntc.gov.tw, office_pages: [], office_blocked: "WAF 403（Web Application Firewall 簽章，首頁即擋）", lat: 23.9157, lon: 120.6870, commons_categories: ["Category:Nantou City"]}
+  puli:      {name: 埔里鎮, en: Puli Township, office_host: www.puli.gov.tw, office_pages: [], lat: 23.9648, lon: 120.9693, commons_categories: ["Category:Puli Township, Nantou"]}   # 302 迴圈→cookie jar 可進；ASP.NET /Tag?ID=；沿革頁未找到
+  caotun:    {name: 草屯鎮, en: Caotun Township, office_host: www.tsaotun.gov.tw, office_pages: [], lat: 23.9742, lon: 120.6807, aliases: [草鞋墩], commons_categories: ["Category:Caotun, Nantou"]}   # 200；/list/about01（沿革，地方史）/list/area
+  zhushan:   {name: 竹山鎮, en: Zhushan Township, office_host: www.zhushan.gov.tw, office_pages: [], lat: 23.7571, lon: 120.6720, aliases: [林圮埔, 林杞埔, 林圯埔], commons_categories: ["Category:Zhushan Township, Nantou"]}   # 首頁 200（僅導覽）；/1475/、/1475/02210–02212、WebMap/ListView/4252 全 403 WAF
+  jiji:      {name: 集集鎮, en: Jiji Township, office_host: www.jiji.gov.tw, office_pages: [], office_blocked: "WAF 403（Web Application Firewall 簽章，首頁即擋）", lat: 23.8272, lon: 120.7829, commons_categories: ["Category:Jiji Township, Nantou"]}
+  mingjian:  {name: 名間鄉, en: Mingjian Township, office_host: www.mnjn.gov.tw, office_pages: [], office_blocked: "WAF 403（首頁偶 200，內頁 /1476/a42 歷史沿革、/1476/a43 地理環境全 403）", lat: 23.8424, lon: 120.6903, commons_categories: ["Category:Mingjian Township, Nantou County"]}
+  lugu:      {name: 鹿谷鄉, en: Lugu Township, office_host: www.lugu.gov.tw, office_pages: [], lat: 23.7443, lon: 120.7523, commons_categories: ["Category:Lugu Township, Nantou"]}   # 200；/about（簡介含開發三階段）/village01…
+  zhongliao: {name: 中寮鄉, en: Zhongliao Township, office_host: chungliao.nantou.gov.tw, office_pages: [], office_blocked: "WAF 403（Web Application Firewall 簽章，首頁即擋）", lat: 23.8786, lon: 120.7787, commons_categories: ["Category:Zhongliao Township, Nantou"]}
+  yuchi:     {name: 魚池鄉, en: Yuchi Township, office_host: www.yuchih.gov.tw, office_pages: [], office_blocked: "WAF 403（Web Application Firewall 簽章，首頁即擋）", lat: 23.8962, lon: 120.9342, commons_categories: ["Category:Yuchi Township, Nantou County"]}
+  guoxing:  {name: 國姓鄉, en: Guoxing Township, office_host: www.guoshing.gov.tw, office_pages: [], office_blocked: "SSL 憑證驗證失敗（curl rc=60；不加 -k、不繞）", lat: 24.0463, lon: 120.8576, commons_categories: ["Category:Guoxing Township, Nantou"]}
+  shuili:    {name: 水里鄉, en: Shuili Township, office_host: www.shli.gov.tw, office_pages: [], office_blocked: "WAF 403（Web Application Firewall 簽章，首頁即擋）", lat: 23.8118, lon: 120.8548, commons_categories: ["Category:Shuili Township, Nantou"]}
+  xinyi:     {name: 信義鄉, en: Xinyi Township, office_host: www.shini.gov.tw, office_pages: [], lat: 23.6988, lon: 120.8564, commons_categories: ["Category:Xinyi Township, Nantou"]}   # 200；/list/30 歷史沿革（頁面主體被公告輪播蓋住）/list/29 /list/154 村里介紹
+  renai:     {name: 仁愛鄉, en: Renai Township, office_host: www.renai.gov.tw, office_pages: [], lat: 24.0236, lon: 121.1344, commons_categories: ["Category:Renai Township, Nantou"]}   # 200；/list/history（機關史）/list/geography（地方地理）/list/area

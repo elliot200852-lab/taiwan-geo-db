@@ -18,6 +18,8 @@ stdout 只印 ≤60 行摘要；判斷（讀原文、判讀主張）仍留給 ag
              check／fresh／final 落到備援副本＝「未獨立覆核」、BOCH 記 PARTIAL（不算已查證）。
   --sources  預設 docs/<county>-sources.yaml
              districts.<slug>.office_pages：整數＝桃園式 CMS `cp.aspx?n=N`；「/path?x=1」或完整 https 網址＝原樣抓（鄉鎮市公所 CMS 各異）。
+             districts.<slug>.office_blocked："<原因>"＝已知公所站擋爬蟲（WAF 403／302 迴圈要 cookie／SSL 失敗）：不打、office 記 BLOCKED（附原因），不算失敗。
+             population.format: xls（預設 csv）＝內政部戶政司月報 m0s8 一類 xls：xls_url、sheet、xls_cols（欄序號：district、households、pop、male、female）；里、鄰數查無＝None。
              districts.<slug>.en：英文區名（Commons 搜尋詞＝「<en> <縣市 id 首字大寫>」，如 Puli Township Nantou）。
   --skip / --only  以逗號分項：boch,pop,office,kw,commons,contact（例 --skip commons）
   --deadline 整支腳本牆鐘上限秒數（預設 1500）；超過的項目標 FAIL 並繼續收尾，不卡住
@@ -31,6 +33,7 @@ stdout 只印 ≤60 行摘要；判斷（讀原文、判讀主張）仍留給 ag
 退出碼：0＝全成功（STATUS: OK）｜10＝部分失敗（STATUS: PARTIAL）｜20＝全失敗（STATUS: FAIL）
         2＝參數或設定檔錯誤｜selftest 失敗＝1。
 摘要最後一行一定是 `STATUS: OK|PARTIAL|FAIL ...` 並列出失敗項目。
+office 項另有狀態 BLOCKED（站方擋爬蟲，非腳本失敗）：不計入失敗、不讓 STATUS 變 PARTIAL／FAIL，但 STATUS 行會註明「無公所一手」。
 
 網路規則（沿用計畫與 prep-common 限制④）：區公所 `curl -sL --compressed -m 40`、失敗重試 1 次、
 不偽裝 UA；`tcmb.culture.tw` 禁抓；BOCH 全程 NFKC 比對；Commons 帶說明性 UA。
@@ -207,6 +210,33 @@ def parse_pop_rows(rows, cols):
             v = to_int(r.get(cols[c], ""))
             if v is not None:
                 e[k] = v
+    return out
+
+
+def parse_pop_xls(rows, xcols, city_name=""):
+    """rows: 戶政司 m0s8 一類人口月報 xls 一張工作表的列（list of list）。欄序號 xcols＝{district,households,pop,male,female}。
+    表頭列（非數字）與縣市合計列（區名為縣市名）略過；列名去 ※。里、鄰數此表沒有＝None（查無就不編）。
+    回格式同 parse_pop_rows。"""
+    def num(x):
+        try:
+            return int(float(str(x).replace(",", "").strip()))
+        except (TypeError, ValueError):
+            return None
+
+    city = norm_name(city_name)
+    out = {}
+    for r in rows:
+        if not r or len(r) <= max(xcols.values()):
+            continue
+        d = norm_name(str(r[xcols["district"]]))
+        if not d or d in COUNTY_NAMES or d == city:
+            continue
+        p = num(r[xcols["pop"]])
+        if p is None:
+            continue
+        out[d] = {"pop": p, "male": num(r[xcols["male"]]) or 0, "female": num(r[xcols["female"]]) or 0,
+                  "households": num(r[xcols["households"]]), "li_now": None, "li_reg": None,
+                  "lin_now": None, "lin_reg": None}
     return out
 
 
@@ -684,24 +714,39 @@ def run_pop(ctx):
     import io
     out, dl, log, cfg = ctx["outdir"], ctx["dl"], ctx["log"], ctx["cfg"]
     pcfg, acfg = cfg["population"], cfg["area"]
-    csv_path, xls_path = out / "pop-raw.csv", out / "table6-raw.xls"
+    is_xls = str(pcfg.get("format", "csv")).lower() == "xls"
+    csv_path = out / ("pop-raw.xls" if is_xls else "pop-raw.csv")
+    xls_path = out / "table6-raw.xls"
+    purl = pcfg["xls_url"] if is_xls else pcfg["csv_url"]
+    kind = "人口 xls" if is_xls else "CSV"
     errs = []
     pop = t6 = city_t6 = None
     code = rc = 0
     for attempt in (1, 2):
-        code, rc, err = curl(pcfg["csv_url"], csv_path, max_time=60, dl=dl)
+        code, rc, err = curl(purl, csv_path, max_time=60, dl=dl)
         if code == 200 and rc == 0 and csv_path.exists() and csv_path.stat().st_size > 200:
             try:
-                text = csv_path.read_text(encoding=pcfg.get("encoding", "utf-8-sig"))
-                pop = parse_pop_rows(list(csv.DictReader(io.StringIO(text))), pcfg["cols"])
-                if not pop:
-                    raise ValueError("CSV 解析不到任何區")
+                if is_xls:
+                    import xlrd
+                    wb = xlrd.open_workbook(str(csv_path))
+                    if pcfg.get("sheet") not in wb.sheet_names():
+                        raise ValueError(f"找不到工作表 {pcfg.get('sheet')}（有 {wb.sheet_names()[:5]}…）")
+                    sh = wb.sheet_by_name(pcfg["sheet"])
+                    rows_x = [[c.value for c in sh.row(i)] for i in range(sh.nrows)]
+                    pop = parse_pop_xls(rows_x, pcfg["xls_cols"], cfg.get("city_name", ""))
+                    if not pop:
+                        raise ValueError("xls 解析不到任何區")
+                else:
+                    text = csv_path.read_text(encoding=pcfg.get("encoding", "utf-8-sig"))
+                    pop = parse_pop_rows(list(csv.DictReader(io.StringIO(text))), pcfg["cols"])
+                    if not pop:
+                        raise ValueError("CSV 解析不到任何區")
                 break
             except Exception as e:
-                errs.append(f"CSV 解析：{e}")
+                errs.append(f"{kind} 解析：{e}")
                 pop = None
         else:
-            errs.append(f"CSV http={code} rc={rc} {err}".strip())
+            errs.append(f"{kind} http={code} rc={rc} {err}".strip())
         time.sleep(3)
     for attempt in (1, 2):
         code, rc, err = curl(acfg["xls_url"], xls_path, max_time=90, dl=dl)
@@ -742,18 +787,44 @@ def run_pop(ctx):
 
 # ───────────────────────── 項 3：區公所 ─────────────────────────
 
-def _fetch_page(url, pid, outdir, dl, source, hard_hosts):
+_SSL_RC = (35, 51, 58, 59, 60, 77, 82, 83, 90, 91)   # curl：TLS 握手／憑證驗證類（不加 -k、不繞）
+
+
+def classify_block(code, rc, body=b""):
+    """站方擋爬蟲的辨識（純函式，selftest 離線驗）。回原因字串；不是「被擋」（一般失敗或成功）回 ""。
+    403（含 WAF 簽章頁）｜重導迴圈（curl rc=47 或停在 3xx，通常要 cookie）｜TLS／憑證驗證失敗（rc 在 _SSL_RC）。"""
+    if code == 403:
+        if b"Web Application Firewall" in (body or b""):
+            return "WAF 403（Web Application Firewall 簽章擋爬蟲）"
+        return "HTTP 403 拒絕存取"
+    if rc == 47 or 300 <= code < 400:
+        return f"重導迴圈（curl rc={rc}、http={code}；通常要 cookie）"
+    if rc in _SSL_RC:
+        return f"SSL／憑證驗證失敗（curl rc={rc}）"
+    return ""
+
+
+def _fetch_page(url, pid, outdir, dl, source, hard_hosts, jar=None):
+    """jar＝{"path": cookie 暫存檔, "on": bool}。第一次撞重導迴圈（rc=47）時才開 cookie jar（curl -c/-b，一般瀏覽器行為），之後同站都帶。"""
     odir = outdir / "office"
     html_path = odir / f"{pid}.html"
     rec = {"url": url, "id": pid, "source": source, "http": 0, "title": "", "canonical": "", "chars": 0,
-           "fetched_at": "", "error": ""}
+           "fetched_at": "", "error": "", "blocked": ""}
     host = urlparse(url).hostname or ""
     note = "（已知難抓站）" if host in hard_hosts else ""
     code, rc, err = 0, 0, ""
     for attempt in (1, 2):
-        code, rc, err = curl(url, html_path, max_time=40, dl=dl)
+        if jar and jar["on"]:       # 需要 cookie 的站（如埔里）回應很慢（實測 12–40 秒），給長一點的上限
+            code, rc, err = curl(url, html_path, max_time=90, extra=["-c", jar["path"], "-b", jar["path"]], dl=dl)
+        else:
+            code, rc, err = curl(url, html_path, max_time=40, extra=(["--max-redirs", "10"] if jar else None), dl=dl)
+            if jar and (rc == 47 or 300 <= code < 400):
+                jar["on"] = True
+                code, rc, err = curl(url, html_path, max_time=90, extra=["-c", jar["path"], "-b", jar["path"]], dl=dl)
         if code == 200 and rc == 0 and html_path.exists():
             break
+        if classify_block(code, rc, html_path.read_bytes()[:20000] if html_path.exists() else b""):
+            break              # 被擋不重試：再打只是多敲一次
         if attempt == 1:
             time.sleep(2)
     rec["http"] = code
@@ -765,7 +836,10 @@ def _fetch_page(url, pid, outdir, dl, source, hard_hosts):
         (odir / f"{pid}.txt").write_text(meta + text + "\n", encoding="utf-8")
         rec.update(title=title, canonical=canon, chars=len(text), links=links)
     else:
+        rec["blocked"] = classify_block(code, rc, html_path.read_bytes()[:20000] if html_path.exists() else b"")
         rec["error"] = (f"http={code} rc={rc} {err}".strip() + note).strip()
+        if rec["blocked"]:
+            rec["error"] = f"BLOCKED {rec['blocked']}｜" + rec["error"]
         html_path.unlink(missing_ok=True)
     return rec
 
@@ -780,6 +854,21 @@ def office_page_url(base, n):
     return urljoin(base + "/", t), "u" + hashlib.md5(t.encode()).hexdigest()[:8]
 
 
+BLOCKED_SUMMARY = "公所站擋爬蟲，無公所一手"
+
+
+def _write_office_index(out, recs):
+    lines = ["url\tid\tsource\thttp\ttitle\tcanonical\tchars\tfetched_at\terror"]
+    for r in recs:
+        lines.append("\t".join(str(r.get(k, "")) for k in
+                               ("url", "id", "source", "http", "title", "canonical", "chars", "fetched_at", "error")))
+    (out / "office-index.tsv").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def blocked_result(reason, pages=None):
+    return {"status": "BLOCKED", "pages": pages or [], "ok": 0, "bad": len(pages or []), "blocked_reason": reason}
+
+
 def run_office(ctx):
     out, dl, log, cfg, dcfg = ctx["outdir"], ctx["dl"], ctx["log"], ctx["cfg"], ctx["dcfg"]
     (out / "office").mkdir(exist_ok=True)
@@ -789,10 +878,31 @@ def run_office(ctx):
         return {"status": "FAIL", "pages": []}
     if host in cfg.get("blocked_hosts", []):
         return {"status": "FAIL", "pages": []}
+    if dcfg.get("office_blocked"):       # 實查已知擋爬蟲：不打，記 BLOCKED 附原因（不偽裝 UA、不繞）
+        why = str(dcfg["office_blocked"])
+        log.add("office", f"BLOCKED（sources.yaml 標記，未發請求）：{why}；{BLOCKED_SUMMARY}")
+        return blocked_result(why)
     hard = set(cfg.get("known_hard_hosts", []))
     base = f"https://{host}"
     recs = []
-    recs.append(_fetch_page(base + "/", "home", out, dl, "home", hard))
+    jar_dir = tempfile.mkdtemp(prefix="geo_collect_jar_")
+    jar = {"path": os.path.join(jar_dir, "cookies.txt"), "on": False}
+    try:
+        return _run_office_pages(ctx, host, base, hard, recs, jar)
+    finally:
+        shutil.rmtree(jar_dir, ignore_errors=True)
+
+
+def _run_office_pages(ctx, host, base, hard, recs, jar):
+    out, dl, log, cfg, dcfg = ctx["outdir"], ctx["dl"], ctx["log"], ctx["cfg"], ctx["dcfg"]
+    recs.append(_fetch_page(base + "/", "home", out, dl, "home", hard, jar))
+    if recs[0]["blocked"]:               # 首頁就被擋：整站視為擋爬蟲，不再逐頁敲
+        why = recs[0]["blocked"]
+        _write_office_index(out, recs)
+        log.add("office", f"BLOCKED：{base}/ {why}；{BLOCKED_SUMMARY}")
+        for r in recs:
+            r.pop("links", None)
+        return blocked_result(why, recs)
     seen = {base + "/"}
     wanted = []
     for n in dcfg.get("office_pages", []):
@@ -823,17 +933,21 @@ def run_office(ctx):
                          "fetched_at": now_str(), "error": "deadline"})
             continue
         time.sleep(0.3)
-        recs.append(_fetch_page(u, pid, out, dl, src, hard))
-    lines = ["url\tid\tsource\thttp\ttitle\tcanonical\tchars\tfetched_at\terror"]
-    for r in recs:
-        lines.append("\t".join(str(r.get(k, "")) for k in
-                               ("url", "id", "source", "http", "title", "canonical", "chars", "fetched_at", "error")))
-    (out / "office-index.tsv").write_text("\n".join(lines) + "\n", encoding="utf-8")
+        recs.append(_fetch_page(u, pid, out, dl, src, hard, jar))
+    _write_office_index(out, recs)
     ok = [r for r in recs if r["http"] == 200 and r["chars"] > 0]
     bad = [r for r in recs if r not in ok]
     for r in bad:
         log.add("office", f"{r['url']} 失敗：{r['error']}")
     required_bad = [r for r in bad if r["source"] in ("sources.yaml",)]
+    blocked_bad = [r for r in bad if r["blocked"]]
+    if bad and len(blocked_bad) == len(bad) and len(ok) <= 1:
+        # 只有首頁（導覽）讀得到、其餘頁全被擋＝實質上沒有公所內文一手：記 BLOCKED，不當一般失敗
+        why = f"首頁可讀（僅導覽）、內頁 {len(blocked_bad)} 頁全被擋：{blocked_bad[0]['blocked']}"
+        log.add("office", f"BLOCKED：{why}；{BLOCKED_SUMMARY}")
+        for r in recs:
+            r.pop("links", None)
+        return blocked_result(why, recs) | {"ok": len(ok), "bad": len(bad)}
     if not ok:
         st = "FAIL"
     elif bad and (required_bad or home["http"] != 200):
@@ -859,6 +973,9 @@ def run_kw(ctx, office_info):
     for p in sorted((out / "office").glob("*.txt")):
         files[p.stem] = p.read_text(encoding="utf-8")
     if not files:
+        if office_info.get("status") == "BLOCKED":       # 公所站擋爬蟲：沒文字可定位不是腳本失敗
+            log.add("kw", f"沒有區公所文字檔可定位（office BLOCKED：{BLOCKED_SUMMARY}）")
+            return {"status": "BLOCKED", "n_kw": 0, "n_hits": 0, "zero": []}
         log.add("kw", "沒有區公所文字檔可定位（office 項失敗）")
         return {"status": "FAIL", "n_kw": 0, "n_hits": 0, "zero": []}
     kws, nlines = extract_keywords(plan.read_text(encoding="utf-8"), ctx["name"], dcfg.get("aliases", []), cfg.get("city_name", ""))
@@ -1250,12 +1367,27 @@ def run_contact(ctx, commons_info):
 # ───────────────────────── 摘要 ─────────────────────────
 
 def overall(statuses):
-    vals = list(statuses.values())
+    """BLOCKED（站方擋爬蟲）不算失敗：不參與判定；只剩 BLOCKED 時＝PARTIAL（什麼一手都沒拿到）。"""
+    vals = [v for v in statuses.values() if v != "BLOCKED"]
+    if not vals:
+        return "PARTIAL"
     if all(v == "OK" for v in vals):
         return "OK"
     if all(v == "FAIL" for v in vals):
         return "FAIL"
     return "PARTIAL"
+
+
+def status_line(items):
+    """摘要最後一行。items＝已去掉 SKIP 的 {項: 狀態}。BLOCKED 另註明、不列入失敗／部分項目。"""
+    bad = [f"{k}={v}" for k, v in items.items() if v not in ("OK", "BLOCKED")]
+    blocked = [k for k, v in items.items() if v == "BLOCKED"]
+    line = f"STATUS: {overall(items)}"
+    if bad:
+        line += "　失敗／部分項目：" + ", ".join(bad)
+    if blocked:
+        line += "　BLOCKED（非失敗）：" + ", ".join(f"{k}={BLOCKED_SUMMARY}" for k in blocked)
+    return line
 
 
 def fmt_rank(r):
@@ -1316,7 +1448,9 @@ def build_summary(ctx, R, statuses, elapsed):
     else:
         L.append(f"## 2 人口與面積 [{statuses.get('pop', 'SKIP')}]　" + ("；".join((p or {}).get("errors", [])) or ""))
     o = R.get("office")
-    if o:
+    if o and o["status"] == "BLOCKED":
+        L.append(f"## 3 區公所 [BLOCKED]　{BLOCKED_SUMMARY}（原因：{o.get('blocked_reason', '?')}）；公所句一律不得寫成「公所記」，標【無法覆核】")
+    elif o:
         L.append(f"## 3 區公所 [{o['status']}]　成功 {o.get('ok', 0)} 頁／失敗 {o.get('bad', 0)} 頁（office-index.tsv；網址｜title｜字數｜HTTP）")
         for pg in o["pages"][:14]:
             tail = pg["error"] if pg["error"] else ""
@@ -1343,8 +1477,7 @@ def build_summary(ctx, R, statuses, elapsed):
             L.append("- " + n[:200])
         if len(notes) > 12:
             L.append(f"- …另 {len(notes) - 12} 則見 run.json")
-    bad = [f"{k}={v}" for k, v in statuses.items() if v != "OK" and v != "SKIP"]
-    L.append(f"STATUS: {overall({k: v for k, v in statuses.items() if v != 'SKIP'})}" + (f"　失敗／部分項目：{', '.join(bad)}" if bad else ""))
+    L.append(status_line({k: v for k, v in statuses.items() if v != "SKIP"}))
     if len(L) > 60:
         extra = len(L) - 59
         L = L[:58] + [f"…（摘要超過 60 行，截去 {extra} 行，完整見 run.json）", L[-1]]
@@ -1418,8 +1551,7 @@ def finish_backfill(a, ctx, R, statuses, target, staging, t0):
     if not improved:
         out_l.append(f"- [commons] {stamp} 補抓未改善（縮圖 200：原 {old_ok} → 補抓 {new_ok}），原輸出沒動")
     items = {k: v for k, v in merged.items() if v != "SKIP"}
-    bad = [f"{k}={v}" for k, v in items.items() if v != "OK"]
-    out_l.append(f"STATUS: {overall(items)}" + (f"　失敗／部分項目：{', '.join(bad)}" if bad else ""))
+    out_l.append(status_line(items))
     sp.write_text("\n".join(out_l) + "\n", encoding="utf-8")
     run["statuses"] = merged
     if improved:
@@ -1438,7 +1570,7 @@ def finish_backfill(a, ctx, R, statuses, target, staging, t0):
     print((commons_line(new) + f"　（{stamp} 補抓）") if improved else (old_commons_line + f"　（{stamp} 補抓未改善：縮圖 200 原 {old_ok} → {new_ok}；放棄原因：{(new.get('rate') or {}).get('gave_up') or '無'}）"))
     if ct.get("files") and contact_swapped:
         print(contact_line(ct))
-    print(f"STATUS: {overall(eff)}" + (f"　失敗／部分項目：{', '.join(f'{k}={v}' for k, v in eff.items() if v != 'OK')}" if overall(eff) != "OK" else ""))
+    print(status_line(eff))
     return EXIT[overall(eff)]
 
 
@@ -1573,6 +1705,25 @@ _FIX_T6 = [
     ["　觀音區　", 77526.0, 87.9807, 881.2], ["※復興區　", 13296.0, 350.7775, 37.9],
     ["臺  中  市　", 2868465.0, 2214.8968, 1295.1], ["　中　區　", 18029.0, 0.8803, 20480.5],
 ]
+
+
+# 南投縣 115 年 10 月底（戶政司 m0s8 工作表「南投縣」的列形：表頭 3 列＋縣合計列＋13 鄉鎮市，信義、仁愛帶 ※）。
+_FIX_XLS_POP = [
+    ["", "", "中華民國115年10月底", "", ""], ["區  域  別", "戶    數", "人        口        數", "", ""], ["", "", "計", "男", "女"],
+    ["南投縣", 190704.0, 465596.0, 236016.0, 229580.0],
+    ["南投市", 38566.0, 95342.0, 47319.0, 48023.0], ["埔里鎮", 31167.0, 75552.0, 37201.0, 38351.0],
+    ["草屯鎮", 38386.0, 98245.0, 48795.0, 49450.0], ["竹山鎮", 21087.0, 49337.0, 25077.0, 24260.0],
+    ["集集鎮", 4440.0, 10194.0, 5246.0, 4948.0], ["名間鄉", 13553.0, 34054.0, 17897.0, 16157.0],
+    ["鹿谷鄉", 7772.0, 15280.0, 8131.0, 7149.0], ["中寮鄉", 5623.0, 12736.0, 6955.0, 5781.0],
+    ["魚池鄉", 5746.0, 13942.0, 7294.0, 6648.0], ["國姓鄉", 7041.0, 15694.0, 8462.0, 7232.0],
+    ["水里鄉", 7123.0, 15252.0, 7947.0, 7305.0], ["※信義鄉", 5239.0, 14766.0, 7875.0, 6891.0],
+    ["※仁愛鄉", 4961.0, 15202.0, 7817.0, 7385.0],
+]
+# 同縣表六 114 年底面積（research.md §A3）。
+_FIX_XLS_T6 = [["南投縣", 0.0, 4106.436, 0.0]] + [[n, 0.0, a, 0.0] for n, a in (
+    ("南投市", 71.6021), ("埔里鎮", 162.2227), ("草屯鎮", 104.0327), ("竹山鎮", 247.3339), ("集集鎮", 49.7268),
+    ("名間鄉", 83.0955), ("鹿谷鄉", 141.8981), ("中寮鄉", 146.6541), ("魚池鄉", 121.3735), ("國姓鄉", 175.7042),
+    ("水里鄉", 106.8424), ("信義鄉", 1422.4188), ("仁愛鄉", 1273.5312))]
 
 
 class _FakeClock:
@@ -1832,6 +1983,41 @@ def selftest():
     check("復興 占比", round(fx["share_area_pct"], 2), 28.73)
     check("norm_name", norm_name("※復興區　"), "復興區")
     check("norm_name 台", norm_name("台  北  市"), "臺北市")
+
+    # 南投：戶政司 m0s8 xls 人口（離線 fixture＝工作表列形；不連網）
+    xcols = {"district": 0, "households": 1, "pop": 2, "male": 3, "female": 4}
+    xpop = parse_pop_xls(_FIX_XLS_POP, xcols, "南投縣")
+    check("xls 區數（略表頭與縣合計列）", len(xpop), 13)
+    check("xls 不含縣合計列", "南投縣" in xpop, False)
+    check("xls 集集 人口/男/女/戶", (xpop["集集鎮"]["pop"], xpop["集集鎮"]["male"], xpop["集集鎮"]["female"], xpop["集集鎮"]["households"]), (10194, 5246, 4948, 4440))
+    check("xls ※ 去除", "信義鄉" in xpop and "※信義鄉" not in xpop, True)
+    check("xls 全縣人口（區加總不重複計縣合計）", sum(v["pop"] for v in xpop.values()), 465596)
+    xt6, xcity6 = parse_table6(_FIX_XLS_T6, "南投縣")
+    xjj = compute_pop(xpop, xt6, xcity6, "集集鎮", "fixture", "fixture")
+    check("xls 集集 名次 人口/戶/面積", (xjj["rank"]["population"], xjj["rank"]["households"], xjj["rank"]["area_desc"]), (13, 13, 13))
+    check("xls 里鄰查無＝None 不編", (xjj["li_now"], xjj["lin_now"], xjj["rank"]["li_now"], xjj["rank"]["lin_now"]), (None, None, None, None))
+    check("xls 全縣戶數", xjj["city_total"]["households"], 190704)
+    # BLOCKED：站方擋爬蟲的辨識與不拖垮整體狀態
+    check("block 403 WAF", classify_block(403, 0, b"This transfer is blocked by a Web Application Firewall").startswith("WAF 403"), True)
+    check("block 403 一般", classify_block(403, 0, b"x"), "HTTP 403 拒絕存取")
+    check("block 302 迴圈 rc=47", classify_block(302, 47, b"").startswith("重導迴圈"), True)
+    check("block SSL rc=60", classify_block(0, 60, b"").startswith("SSL"), True)
+    check("非被擋：200／404／逾時", (classify_block(200, 0), classify_block(404, 0), classify_block(0, 28)), ("", "", ""))
+    check("overall BLOCKED 不算失敗", overall({"pop": "OK", "office": "BLOCKED", "boch": "OK"}), "OK")
+    check("overall 有 FAIL 仍 PARTIAL", overall({"pop": "OK", "office": "BLOCKED", "boch": "FAIL"}), "PARTIAL")
+    check("overall 只剩 BLOCKED", overall({"office": "BLOCKED"}), "PARTIAL")
+    sl = status_line({"pop": "OK", "office": "BLOCKED"})
+    check("STATUS 行註明無公所一手", sl.startswith("STATUS: OK") and "公所站擋爬蟲，無公所一手" in sl and "失敗／部分項目" not in sl, True)
+    _tmp = Path(tempfile.mkdtemp(prefix="geo_collect_selftest_"))
+    try:
+        _log = Log()
+        _ro = run_office({"outdir": _tmp, "dl": Deadline(30), "log": _log, "cfg": {}, "dcfg": {"office_host": "www.jiji.gov.tw", "office_blocked": "WAF 403"}})
+        check("office_blocked 標記＝BLOCKED 且不發請求", (_ro["status"], _ro["pages"], _ro["blocked_reason"]), ("BLOCKED", [], "WAF 403"))
+        check("office_blocked 備註含無公所一手", any("無公所一手" in n for n in _log.notes), True)
+        check("kw 遇 office BLOCKED＝BLOCKED（不是 FAIL）",
+              run_kw({"outdir": _tmp, "log": _log, "cfg": {"plan": "scripts/geo_collect.py"}, "dcfg": {}, "name": "集集鎮"}, _ro)["status"], "BLOCKED")
+    finally:
+        shutil.rmtree(_tmp, ignore_errors=True)
 
     # BOCH：distName 與 addresses 兩種篩的差集；NFKC；他縣市同名
     compat = "獵"   # 「獵」相容字
