@@ -40,7 +40,7 @@ ROOT = Path(__file__).resolve().parent.parent
 WS = Path.home() / "MyWork" / "_workspace"
 
 TAGS = ["prep", "寫作", "查核", "fresh", "最後驗收", "機械鏈", "主對話"]
-CITY_CODES = {"taoyuan": "TY", "taichung": "TC", "tainan": "TN", "kaohsiung": "KH"}
+CITY_CODES = {"taoyuan": "TY", "taichung": "TC", "tainan": "TN", "kaohsiung": "KH", "nantou": "NT"}
 
 # 各關要讀什麼。plan／wbt／handoff 的值是「節選擇器」；其餘鍵見 build_pack。
 # 計畫節號：§N 連同其子節（§4 含 §4-A/B/C）；父節已收就不重複收子節（§1 與 §1-A）。
@@ -363,6 +363,24 @@ def find_one(pattern):
     return Path(hits[0]) if hits else None
 
 
+def default_aliases(name, county_name=""):
+    """預設別名＝區名去掉區／鄉／鎮／市；但簡稱等於縣市名簡稱的不收（南投市→「南投」＝南投縣，會讓計畫每一行都算「提到本區」）。"""
+    stem = re.sub(r"[區鄉鎮市]$", "", name)
+    if len(stem) < 2 or stem == name or (county_name and stem == re.sub(r"[市縣]$", "", county_name)):
+        return []
+    return [stem]
+
+
+def county_name_of(root, county):
+    """content/<county>/<county>.md frontmatter 的 name（讀不到回空字串）。"""
+    p = Path(root) / "content" / county / f"{county}.md"
+    if p.is_file():
+        m = re.search(r"^name:\s*(\S+)", read_text(p), re.M)
+        if m:
+            return m.group(1)
+    return ""
+
+
 def build_pack(a, root):
     """回傳 (讀本文字, 摘要 dict)。拋 InputError＝輸入缺漏。"""
     st = STAGES[a.stage]
@@ -395,8 +413,7 @@ def build_pack(a, root):
         raise InputError("沒有 --name（區名），且 content 內也讀不到——請補 --name 龜山區")
     aliases = [x.strip() for x in (a.aliases or "").split(",") if x.strip()]
     if name and not aliases:
-        stem = re.sub(r"[區鄉鎮市]$", "", name)
-        aliases = [stem] if len(stem) >= 2 and stem != name else []
+        aliases = default_aliases(name, county_name_of(root, a.county))
 
     sections = []   # (來源標題, [Seg 或 HitSeg])
     missing = []    # 未納入清單（要讀但沒抽到）
@@ -1039,6 +1056,9 @@ def selftest():
     def check(cond, msg):
         if not cond:
             fails.append(msg)
+    check(CITY_CODES.get("nantou") == "NT", "CITY_CODES 要有南投 NT")
+    check(default_aliases("南投市", "南投縣") == [] and default_aliases("埔里鎮", "南投縣") == ["埔里"]
+          and default_aliases("龜山區", "桃園市") == ["龜山"], "預設別名不收等於縣市簡稱的")
 
     def quiet(fn, *a, **k):
         buf = io.StringIO()

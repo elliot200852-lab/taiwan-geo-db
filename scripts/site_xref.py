@@ -125,6 +125,14 @@ class Site:
         return "他縣市"
 
 
+def default_aliases(name, county_name=""):
+    """預設別名＝區名去掉區／鄉／鎮／市；簡稱等於縣市名簡稱的不收（南投市→「南投」＝南投縣，會讓全站每句「南投」都算提到本區）。"""
+    stem = re.sub(r"[區鄉鎮市]$", "", name)
+    if len(stem) < 2 or stem == name or (county_name and stem == re.sub(r"[市縣]$", "", county_name)):
+        return []
+    return [stem]
+
+
 def split_csv(s):
     return [x.strip() for x in (s or "").split(",") if x.strip()]
 
@@ -238,8 +246,8 @@ def run(a, root):
         raise InputError("沒有 --name，也從 content／pages-index 推不出區名——請補 --name 龜山區")
     aliases = split_csv(a.aliases)
     if not aliases:
-        stem = re.sub(r"[區鄉鎮市]$", "", name)
-        aliases = [stem] if len(stem) >= 2 and stem != name else []
+        _mp = site.by_rel(f"content/{county}/{county}.md")
+        aliases = default_aliases(name, (_mp or {}).get("name") or "")
     extra = split_csv(a.terms)
     homs = split_csv(a.homonyms)
     keys = [name] + [x for x in aliases if x != name] + [x for x in extra if x not in aliases and x != name]
@@ -676,6 +684,8 @@ def selftest():
         check({"content/demo/luzhu.md", "content/demo/lin.md", "content/demo/demo.md"} <= files, f"提及頁 {files}")
         # 逐字：蘆竹句
         check(any(r[6] == "蘆竹區東與龜山區為鄰。" for r in m), "逐字句沒收到")
+        check(default_aliases("南投市", "南投縣") == [] and default_aliases("埔里鎮", "南投縣") == ["埔里"]
+              and default_aliases("桃園區", "桃園市") == [] and default_aliases("龜山區", "桃園市") == ["龜山"], "預設別名不收等於縣市簡稱的")
         # HOMONYM：龜山島句不計提及，進 HOMONYM
         check(not any("龜山島" in r[6] and r[1].endswith("yilan.md") for r in m), "龜山島句被算成提及")
         h = [l.split("\t") for l in tsv.splitlines() if l.startswith("HOMONYM")]

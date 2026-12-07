@@ -30,7 +30,13 @@ import yaml
 FATAL_RE = re.compile(r"429|403|rate.?limit|usage.?limit|quota|billing|insufficient|credit balance|支出上限|額度", re.I)
 REQUIRED_EXCLUDES = ("no people", "no text", "no logos")
 # L83：母本正文寫到族群時，hero prompt 要多帶這三個排除詞（不用單字「族」，免得誤中「家族」）
-ETHNIC_RE = re.compile(r"平埔族|原住民|凱達格蘭|泰雅|霄裡社|族群")
+# 詞表分兩段：通稱與北部平埔（桃園批起）｜各縣可能寫到的族名（南投起補：布農、賽德克、邵族、鄒族、太魯閣族…）。
+# 會與姓氏、地名、機關撞字的一律帶「族」才收：邵族、鄒族、太魯閣族（≠太魯閣國家公園）、西拉雅族（≠西拉雅國家風景區）、
+# 噶瑪蘭族（≠噶瑪蘭廳）、排灣族、魯凱族、賽夏族、達悟族、阿美族、卑南族（≠卑南鄉）、洪雅族、大武壠族；其餘族名字面獨特才不帶。
+ETHNIC_RE = re.compile(
+    r"平埔族|原住民|凱達格蘭|泰雅|霄裡社|族群"
+    r"|布農|賽德克|邵族|鄒族|太魯閣族|賽夏族|排灣族|魯凱族|阿美族|卑南族|達悟族|西拉雅族|噶瑪蘭族|洪雅族|大武壠族"
+    r"|撒奇萊雅|拉阿魯哇|卡那卡那富|巴宰|巴布薩|噶哈巫|道卡斯")
 ETHNIC_EXCLUDES = ("no tribal", "no totems", "no ethnic costumes")
 HERO_RELAXED = "hero 生圖不重生、不帶 --quality"
 SHARED_FILES = ["scripts/hero-prompts.yaml", "scripts/source-titles.yaml", "scripts/search-golden.json",
@@ -583,6 +589,16 @@ def selftest():
         check("正文有族群詞、prompt 三詞齊 → 過", r2["ok"], str(r2))
         r3 = eth_run("這個家族來自南方", base_p)
         check("正文只有「家族」（無族群詞）→ 不誤擋", r3["ok"], str(r3))
+        # 南投用例（布農、賽德克、邵族、鄒族、太魯閣族）要擋；姓氏「邵」與「太魯閣國家公園」不誤擋
+        for nm in ("布農", "賽德克", "邵族", "鄒族", "太魯閣族"):
+            rn = eth_run(f"日月潭一帶有{nm}的部落", base_p)
+            check(f"南投：正文有「{nm}」、prompt 缺三詞 → 該區失敗", (not rn["ok"]) and "族群排除詞" in (rn["error"] or ""), str(rn))
+        r4 = eth_run("布農族的部落", base_p + eth)
+        check("南投：正文有布農族、prompt 三詞齊 → 過", r4["ok"], str(r4))
+        r5 = eth_run("邵先生說，太魯閣國家公園在東邊", base_p)
+        check("姓氏「邵」與「太魯閣國家公園」不誤擋", r5["ok"], str(r5))
+        r6 = eth_run("西拉雅國家風景區在南邊，噶瑪蘭廳設於清代，卑南鄉在東", base_p)
+        check("機關／地名（西拉雅國家風景區、噶瑪蘭廳、卑南鄉）不誤擋", r6["ok"], str(r6))
     print("SELFTEST OK" if ok else "SELFTEST FAIL")
     return 0 if ok else 1
 

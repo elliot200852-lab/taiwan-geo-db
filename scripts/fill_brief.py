@@ -233,6 +233,8 @@ MECH_SIMPLE = {
     "市名全稱": lambda c: c["B"].city_full,
     "市名": lambda c: c["B"].city_full,
     "該市總區數": lambda c: str(c["B"].total),
+    # 「N區」「N區中的名次」這類會被照抄進頁面的單位字：市（含直轄市）＝區；縣＝鄉鎮市（南投縣 13 鄉鎮市）
+    "該市總區數與單位": lambda c: str(c["B"].total) + ("鄉鎮市" if c["B"].city_full.endswith("縣") else "區"),
     "累計完成數": lambda c: str(c["B"].done_after),
     "日期": lambda c: c["B"].date,
     "YYYYMMDD": lambda c: c["B"].date.replace("-", ""),
@@ -289,14 +291,25 @@ def _dataset_url(ctx):
 MECH["data.gov.tw 資料集網址"] = _dataset_url
 
 
+def _host_suffix(h):
+    """office_host → 共同後綴（去掉開頭 www. 與第一段）。後綴不足三段（如 gov.tw）＝各公所各有自己的網域，回 None。
+    桃園 www.guishan.tycg.gov.tw → tycg.gov.tw；縣內各鄉鎮各自 www.<x>.gov.tw 的 → None（不憑空寫成 *.gov.tw）。"""
+    labels = (h or "").split(".")
+    if labels and labels[0] == "www":
+        labels = labels[1:]
+    suf = labels[1:]
+    return ".".join(suf) if len(suf) >= 3 else None
+
+
 def _domain(ctx):
     h = ctx["B"].host(ctx["slug"]) if ctx["slug"] else None
     if not h:
         host_list = [ctx["B"].host(s) for s in ctx["B"].slugs]
         h = host_list[0] if host_list and all(host_list) else None
-        if h and len({x.split(".", 2)[-1] for x in host_list}) != 1:
+        if h and len({_host_suffix(x) for x in host_list}) != 1:
             return None
-    return f"`*.{h.split('.', 2)[2]}`" if h and h.count(".") >= 2 else None
+    suf = _host_suffix(h)
+    return f"`*.{suf}`" if suf else None
 
 
 MECH["區公所網域，例 `*.<市政府網域>`"] = _domain
@@ -306,13 +319,14 @@ MECH["slug"] = lambda c: c["slug"]
 MECH["id"] = lambda c: c["B"].pid(c["slug"]) if c["slug"] else None
 MECH["區名"] = lambda c: c["B"].name(c["slug"]) if c["slug"] else None
 MECH["區名全稱"] = MECH["區名"]
+MECH["行政區類別，區／鄉／鎮／市"] = lambda c: (lambda n: n[-1] if n and n[-1] in "區鄉鎮市" else None)(c["B"].name(c["slug"])) if c["slug"] else None   # frontmatter type＝區名最後一字（南投起：鄉、鎮、市）
 MECH["每區一列"] = MECH["區名"]
 MECH["區名（兩區批兩列）"] = MECH["區名"]
 MECH["區公所網址"] = lambda c: c["B"].host(c["slug"]) if c["slug"] else None
 MECH["區公所網址（城市計畫 §1）"] = MECH["區公所網址"]
 MECH["區公所網域"] = MECH["區公所網址"]
 MECH["b<批號>-<slug>"] = lambda c: f"b{c['B'].N}-{c['slug']}" if c["slug"] else None
-for _n in ("slug", "id", "區名", "區名全稱", "每區一列", "區名（兩區批兩列）", "區公所網址", "區公所網址（城市計畫 §1）",
+for _n in ("slug", "id", "區名", "區名全稱", "行政區類別，區／鄉／鎮／市", "每區一列", "區名（兩區批兩列）", "區公所網址", "區公所網址（城市計畫 §1）",
            "區公所網域", "b<批號>-<slug>"):
     PER_DISTRICT.add(_n)
 
@@ -811,6 +825,12 @@ def selftest():
             check(False, "跨行槽應丟 SlotError")
         except SlotError:
             pass
+        # 7b. 網域後綴：桃園式 www.<x>.tycg.gov.tw → tycg.gov.tw；縣內各鄉鎮各自 www.<x>.gov.tw → None（不寫成 *.gov.tw）
+        check(_host_suffix("www.guishan.tycg.gov.tw") == "tycg.gov.tw" and _host_suffix("puli.nantou.gov.tw") == "nantou.gov.tw"
+              and _host_suffix("www.caotun.gov.tw") is None and _host_suffix("") is None, "網域後綴 _host_suffix")
+        # 7c. 「N區／N鄉鎮市」單位：市＝區、縣＝鄉鎮市
+        _mk = lambda full: {"B": type("B", (), {"total": 13, "city_full": full})()}
+        check(MECH["該市總區數與單位"](_mk("桃園市")) == "13區" and MECH["該市總區數與單位"](_mk("南投縣")) == "13鄉鎮市", "該市總區數與單位")
         # 8. audit：白名單有、範本沒有 → FAIL
         code, o = quiet(["--audit", "--templates", str(tpl)])
         check(code == 2, f"audit 缺範本應 exit 2：{code}")

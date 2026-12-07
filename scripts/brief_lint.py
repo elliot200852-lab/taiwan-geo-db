@@ -40,7 +40,7 @@ import fill_brief as fb  # noqa: E402  (只借 Batch 與 scan_slots；不改它)
 
 DEFAULT_OLD = ["7 區", "名單內", "不在名單", "三說", "三區", "按 addresses 篩"]
 SIZE_KB = {"common": 55, "writer": 30, "check": 28}
-HIST = re.compile(r"〔歷史出處〕|〔批 ?\d+ ?出處〕")
+HIST = re.compile(r"〔歷史出處〕|〔批 ?\d+ ?出處〕|〔[一-鿿]{2,4}批 ?\d+[^〕\n]{0,30}〕")   # 末項＝教訓實例標籤〔桃園批 5 龜山查核中 2〕（別縣市批的出處，不算別縣市字串）
 ALLOW_PATH = re.compile(r"結構範本")
 COLLIDE = re.compile(r"撞名|同名")
 OLD_NOTE = re.compile(r"舊口徑[，,]?已作廢")
@@ -410,6 +410,9 @@ def selftest():
             sec = re.search(rf"## \[(\w+)\] {cid}[ .].*?(?=\n## |\Z)", t, re.S)
             check(bool(sec) and sec.group(1) == "FAIL" and tag in sec.group(0), f"{cid} 沒抓到（{tag}）") 
         check("[REVIEW] old" in t and "dm-b2-chain-common.md:" in t, "舊口徑 REVIEW 沒列")
+        # 教訓實例標籤〔桃園批 5 龜山查核中 2〕＝別縣市批的歷史出處（南投批 lint.other_county 含 桃園 時不可誤判）
+        check(bool(HIST.search("禁則欄例外。〔桃園批 5 龜山查核中 2〕")) and bool(HIST.search("〔批 3 出處〕"))
+              and not HIST.search("桃園批 5 的寫法照抄") and not HIST.search("〔桃園〕"), "HIST 教訓實例標籤")
         check(re.search(r"\[REVIEW\] struct", t) is not None and "dm-b2-accept-common.md:3" in t, "結構詞 REVIEW 沒列行號")
         check(re.search(r"\[REVIEW\] prevprefix\.2", t) is not None, "非上一批前綴 REVIEW 沒列")
         # 〔歷史出處〕行與結構範本路徑行不算命中

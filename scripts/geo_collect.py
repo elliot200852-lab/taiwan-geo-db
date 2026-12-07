@@ -17,6 +17,8 @@ stdout 只印 ≤60 行摘要；判斷（讀原文、判讀主張）仍留給 ag
   --stage    prep|writer|check|fresh|final。只影響輸出夾名與 BOCH 備援規則：
              check／fresh／final 落到備援副本＝「未獨立覆核」、BOCH 記 PARTIAL（不算已查證）。
   --sources  預設 docs/<county>-sources.yaml
+             districts.<slug>.office_pages：整數＝桃園式 CMS `cp.aspx?n=N`；「/path?x=1」或完整 https 網址＝原樣抓（鄉鎮市公所 CMS 各異）。
+             districts.<slug>.en：英文區名（Commons 搜尋詞＝「<en> <縣市 id 首字大寫>」，如 Puli Township Nantou）。
   --skip / --only  以逗號分項：boch,pop,office,kw,commons,contact（例 --skip commons）
   --deadline 整支腳本牆鐘上限秒數（預設 1500）；超過的項目標 FAIL 並繼續收尾，不卡住
   --cache-from  額外的 BOCH 備援夾（含 boch-raw/ 的上層夾），可重複
@@ -422,8 +424,10 @@ KW_PATTERNS = [
 ]
 
 
-def extract_keywords(plan_text, name, aliases=()):
+def extract_keywords(plan_text, name, aliases=(), city_name=""):
     short = re.sub(r"[區鄉鎮市]$", "", name)
+    if city_name and short == re.sub(r"[市縣]$", "", city_name):
+        short = name    # 簡稱＝縣市名簡稱（南投市→南投）：改用全名定位，免得計畫每一行都算「提到本區」
     lines = [ln for ln in plan_text.splitlines() if short in ln]
     kws = []
     seen = set()
@@ -766,6 +770,16 @@ def _fetch_page(url, pid, outdir, dl, source, hard_hosts):
     return rec
 
 
+def office_page_url(base, n):
+    """sources.yaml 的 office_pages 一項 → (網址, 檔名 id)。
+    整數（或純數字字串）＝桃園式 CMS 頁號 `cp.aspx?n=N`；「/…」路徑或「https://…」完整網址＝原樣用
+    （縣內鄉鎮市公所 CMS 各異，不是每站都有 cp.aspx）。完整網址其網域不是本區 office_host 也照抓，由 sources.yaml 負責。"""
+    t = str(n).strip()
+    if t.isdigit():
+        return f"{base}/cp.aspx?n={t}", f"n{t}"
+    return urljoin(base + "/", t), "u" + hashlib.md5(t.encode()).hexdigest()[:8]
+
+
 def run_office(ctx):
     out, dl, log, cfg, dcfg = ctx["outdir"], ctx["dl"], ctx["log"], ctx["cfg"], ctx["dcfg"]
     (out / "office").mkdir(exist_ok=True)
@@ -782,8 +796,8 @@ def run_office(ctx):
     seen = {base + "/"}
     wanted = []
     for n in dcfg.get("office_pages", []):
-        u = f"{base}/cp.aspx?n={n}"
-        wanted.append((u, f"n{n}", "sources.yaml"))
+        u, pid = office_page_url(base, n)
+        wanted.append((u, pid, "sources.yaml"))
     # 首頁連結發現
     kw = cfg.get("office_link_keywords", [])
     home = recs[0]
@@ -847,7 +861,7 @@ def run_kw(ctx, office_info):
     if not files:
         log.add("kw", "沒有區公所文字檔可定位（office 項失敗）")
         return {"status": "FAIL", "n_kw": 0, "n_hits": 0, "zero": []}
-    kws, nlines = extract_keywords(plan.read_text(encoding="utf-8"), ctx["name"], dcfg.get("aliases", []))
+    kws, nlines = extract_keywords(plan.read_text(encoding="utf-8"), ctx["name"], dcfg.get("aliases", []), cfg.get("city_name", ""))
     hits, zero = locate_keywords(kws, files)
     md = [f"# 關鍵詞定位（{ctx['name']}）", "",
           f"計畫檔提到「{re.sub('[區鄉鎮市]$', '', ctx['name'])}」的行 {nlines} 行；關鍵詞 {len(kws)} 個；命中 {len(kws) - len(zero)} 個；"
@@ -1061,7 +1075,8 @@ def run_commons(ctx, boch_future=None):
             errors += 1
         else:
             add([m["title"] for m in d.get("query", {}).get("geosearch", [])], "geo:5km")
-    terms = [dcfg.get("en", "") + " Taoyuan" if dcfg.get("en") else "", ctx["name"]]
+    # 英文區名後接縣市 id（taoyuan→Taoyuan、new-taipei→New Taipei），不寫死城市
+    terms = [dcfg.get("en", "") + " " + str(ctx["county"]).replace("-", " ").title() if dcfg.get("en") else "", ctx["name"]]
     for term in [t for t in terms if t.strip()]:
         d = cl.api({"action": "query", "list": "search", "srnamespace": 6, "srsearch": term, "srlimit": 20})
         calls += 1
@@ -1850,6 +1865,14 @@ def selftest():
     check("html 去 script/style", ("var a" in txt or "a{}" in txt), False)
     check("html 內文", "全區總面積 72.0177平方公里" in txt and "龜崙社" in txt, True)
     check("html 連結", links, [("/cp.aspx?n=7692", "本所沿革")])
+    _plan = "南投縣有十三鄉鎮市。\n草屯鎮在南投縣。\n南投市是縣治「南投市公所」。"
+    _k1, _n1 = extract_keywords(_plan, "南投市", [], "南投縣")
+    _k2, _n2 = extract_keywords(_plan, "草屯鎮", [], "南投縣")
+    check("簡稱＝縣名簡稱（南投市）只定位含全名的行", (_n1, _n2), (1, 1))
+    check("office_pages 整數＝cp.aspx", office_page_url("https://x.tycg.gov.tw", 6261), ("https://x.tycg.gov.tw/cp.aspx?n=6261", "n6261"))
+    _u1, _p1 = office_page_url("https://www.puli.gov.tw", "/Content_List.aspx?n=5")
+    _u2, _p2 = office_page_url("https://www.puli.gov.tw", "https://other.gov.tw/a/b")
+    check("office_pages 路徑／完整網址原樣用", (_u1, _u2, _p1 != _p2 and _p1.startswith("u")), ("https://www.puli.gov.tw/Content_List.aspx?n=5", "https://other.gov.tw/a/b", True))
 
     # 關鍵詞
     plan = "批 5 龜山：面積 72.0177 km²、民國 55 年自新路村分出陸光村，〈本所沿革〉記龜崙社；「竹林山寺」。\n他區：中壢 91 里\n"
