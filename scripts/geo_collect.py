@@ -64,6 +64,9 @@ from urllib.parse import urljoin, urlparse, parse_qs, unquote, quote
 
 import yaml
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from townname import strip_district_suffix  # noqa: E402
+
 ROOT = Path(__file__).resolve().parent.parent
 CONTENT = ROOT / "content"
 MANIFEST = ROOT / "site" / "img" / "manifest.json"
@@ -455,7 +458,7 @@ KW_PATTERNS = [
 
 
 def extract_keywords(plan_text, name, aliases=(), city_name=""):
-    short = re.sub(r"[區鄉鎮市]$", "", name)
+    short = strip_district_suffix(name)
     if city_name and short == re.sub(r"[市縣]$", "", city_name):
         short = name    # 簡稱＝縣市名簡稱（南投市→南投）：改用全名定位，免得計畫每一行都算「提到本區」
     lines = [ln for ln in plan_text.splitlines() if short in ln]
@@ -981,7 +984,7 @@ def run_kw(ctx, office_info):
     kws, nlines = extract_keywords(plan.read_text(encoding="utf-8"), ctx["name"], dcfg.get("aliases", []), cfg.get("city_name", ""))
     hits, zero = locate_keywords(kws, files)
     md = [f"# 關鍵詞定位（{ctx['name']}）", "",
-          f"計畫檔提到「{re.sub('[區鄉鎮市]$', '', ctx['name'])}」的行 {nlines} 行；關鍵詞 {len(kws)} 個；命中 {len(kws) - len(zero)} 個；"
+          f"計畫檔提到「{strip_district_suffix(ctx['name'])}」的行 {nlines} 行；關鍵詞 {len(kws)} 個；命中 {len(kws) - len(zero)} 個；"
           f"文字檔 {len(files)} 份（檔名 = office/<id>.txt）。每詞最多留 4 處，前後各 1 行。", ""]
     last = None
     for k, why, fid, ln, ctxt in hits:
@@ -1338,6 +1341,10 @@ print(json.dumps(out))
 
 def run_contact(ctx, commons_info):
     out, log = ctx["outdir"], ctx["log"]
+    if commons_info is None:
+        # Commons 這次沒跑（--skip commons／--only 沒含）＝沒有縮圖可拼，是「略過」不是失敗；
+        # 回 SKIP 才不會把整體 STATUS 拉成 PARTIAL（2026-12 南投批 1 工具欠帳）。Commons 跑了卻沒縮圖仍是 FAIL。
+        return {"status": "SKIP", "files": []}
     rows = [r for r in (commons_info or {}).get("rows", []) if r.get("thumb_path")]
     if not rows:
         log.add("contact", "沒有可拼的縮圖（Commons 項失敗或無候選）")
@@ -2099,6 +2106,13 @@ def selftest():
     check("overall PARTIAL", overall({"a": "OK", "b": "FAIL"}), "PARTIAL")
     check("overall FAIL", overall({"a": "FAIL", "b": "FAIL"}), "FAIL")
     check("退出碼互異", len(set(EXIT.values())), 3)
+    # contact：Commons 沒跑＝SKIP（不拉 PARTIAL）；Commons 跑了卻沒縮圖＝仍 FAIL
+    _cl = type("L", (), {"add": lambda self, *a: None})()
+    _cx = {"outdir": Path(tempfile.gettempdir()), "log": _cl}
+    check("contact 跳過 Commons＝SKIP", run_contact(_cx, None)["status"], "SKIP")
+    check("contact Commons 跑了無縮圖＝FAIL", run_contact(_cx, {"status": "FAIL", "rows": []})["status"], "FAIL")
+    _st = {"boch": "OK", "pop": "OK", "commons": "SKIP", "contact": "SKIP"}
+    check("跳過 Commons 後整體 STATUS", overall({k: v for k, v in _st.items() if v != "SKIP"}), "OK")
     check("rank 競賽排名", rank_desc({"a": 5, "b": 5, "c": 1}, "c"), 3)
 
     if fails:

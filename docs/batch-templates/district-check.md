@@ -21,6 +21,7 @@
 你查核 `content/【填：縣市 id，例 taoyuan】/【填：slug】.md`（cwd＝`/Users/Dave/MyWork/taiwan-geo-db`，Python 用 `.venv/bin/python3`，讀下載資料加 `-I`）。**只讀不改**：不動母本、不動 factmap、不 commit。產出＝查核報告 `<W>/【填：slug】-check.md`。
 
 ## 開工第一步
+- 臨時腳本一律寫成檔案、用 python 跑；不要用 ugrep 對中文寫 `.{0,N}`、不要在 bash 3.2 用含反引號的 heredoc。
 - 讀到結尾：讀本 `<W>/packs/check-【填：slug】.md`（「未納入清單」的項照〈先讀〉開原檔）、`<W>/gate/【填：slug】.md`（page_gate）、`<W>/xref/【填：slug】/xref.md`；後兩者只讀不重跑不覆寫。**page_gate 只取代 A、M-頁名、M-互指的機械部分；其餘逐項人工、一條不減。**
 - 自跑 `geo_collect --stage check`（指令見 prompt）：人口、面積、名次、文資件數以 `SUMMARY.md` 為準；**抽 ≥3 筆 BOCH（`boch-raw/*.json`）、人口抽 1 列（`pop-raw.csv`），自己 `curl` 開原始來源對原文**。STATUS 非 OK、BOCH 標 `cached`（＝副本，該項記「未獨立覆核」、手查，不算已查證）或跑不起來：手動備援見 `docs/batch-templates/manual-fallback.md`〈district-check〉，報告寫哪項走手動、為什麼；不停手。
 

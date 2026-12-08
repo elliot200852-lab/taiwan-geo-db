@@ -85,6 +85,7 @@ ROOT = Path(__file__).resolve().parent.parent
 HERE = Path(__file__).resolve()
 sys.path.insert(0, str(HERE.parent))
 import chain_run  # noqa: E402
+from townname import strip_district_suffix  # noqa: E402
 
 PY_REPO = ROOT / ".venv" / "bin" / "python3"
 CLAUDE_BIN = shutil.which("claude") or str(Path.home() / ".local/bin/claude")
@@ -155,7 +156,7 @@ class BatchAbort(Exception):
 
 
 def plan_batch_rows(text):
-    """計畫書 §3 分批表：{批號: {區名…}}。列長相 `| TY-S1 | 批 1 | **桃園・大溪** | …`（續列首格空白）；區名去掉 `**`、括號備註、結尾的「區」。
+    """計畫書 §3 分批表：{批號: {區名…}}。列長相 `| TY-S1 | 批 1 | **桃園・大溪** | …`（續列首格空白）；區名去掉 `**`、括號備註、結尾的區鎮鄉市字（strip_district_suffix）。
     同一批號出現多次只認第一次（§3 在最前面）。"""
     rows = {}
     for ln in text.splitlines():
@@ -163,7 +164,7 @@ def plan_batch_rows(text):
         if not m:
             continue
         raw = re.sub(r"[（(][^）)]*[）)]", "", m.group(2).replace("**", ""))
-        names = {re.sub(r"區$", "", x.strip()) for x in re.split(r"[・·、，,/／]", raw) if x.strip()}
+        names = {strip_district_suffix(x) for x in re.split(r"[・·、，,/／]", raw) if x.strip()}
         if names:
             rows.setdefault(int(m.group(1)), names)
     return rows
@@ -178,7 +179,7 @@ def check_plan_grouping(text, groups, name_fn):
     for b, slugs in sorted(groups.items()):
         if b not in rows:
             continue
-        got = {re.sub(r"區$", "", name_fn(s)) for s in slugs}
+        got = {strip_district_suffix(name_fn(s)) for s in slugs}
         if got != rows[b]:
             problems.append(f"批 {b}：batch.yaml＝{sorted(got)}，計畫 §3＝{sorted(rows[b])}")
     return problems, True
@@ -1575,7 +1576,8 @@ class Batch:
 
     # ---- brief 填槽通用 ----------------------------------------------------
     def fill(self, template, slug=None):
-        argv = [self.py, "scripts/fill_brief.py", "--batch", str(self.bpath), "--template", template]
+        # run_batch 自己擁有派工單：續跑／--retry-nr 重填時，就地補過【填】的舊單要能覆寫，否則 fill_brief 拒寫（exit 4）卡住階段。
+        argv = [self.py, "scripts/fill_brief.py", "--batch", str(self.bpath), "--template", template, "--force"]
         if slug:
             argv += ["--slug", slug]
         return self.sh("fill_brief", argv, timeout=300, slug=slug)
@@ -3207,7 +3209,7 @@ def make_fixture(fdir: Path, county="taoyuan", slugs=("guishan", "xinwu")):
             put(f"fixA_r{r}", "work", f"{s}-fixes-fixA_r{r}.md", f"# {s} fixes A r{r}\n（假）\n")
             put(f"fixF_r{r}", "work", f"{s}-fixes-fixF_r{r}.md", f"# {s} fixes F r{r}\n（假）\n")
         put("hero", "work", f"chain/{s}-hero-prompt.txt", "Low aerial view of rolling hills and a river valley seen from a low aerial angle on a clear soft morning, "
-                                                          "long gentle grassy slope, no people, no text or signs, no logos, no cliffs")
+                                                          "long gentle grassy slope, no people, no text or signs, no logos, no cliffs, no tribal, no totems, no ethnic costumes")   # 族群排除詞：母本正文提到原住民／平埔族時 chain 的 hero_prompt 閘（L83）要求；真頁面會變，固定帶上
     lines = "\n".join(f"VERDICT {s}: GO" for s in slugs)
     nogo = "\n".join(f"VERDICT {s}: NO-GO\n- 範例條目：content/x.md:1 fixture" if s == slugs[0] else f"VERDICT {s}: GO" for s in slugs)
     for stage, fname, body in (("accept", "accept.md", f"# fresh 驗收\n{lines}\n"), ("accept_r1", "accept-r1.md", f"# 複驗\n{lines}\n"), ("accept_r2", "accept-r2.md", f"# 複驗\n{lines}\n"),
@@ -3236,14 +3238,23 @@ def min_batch_yaml(work: Path, county="taoyuan", slugs=("xinwu", "guishan"), run
     cfg = {"county": county, "city_code": "ty", "city_name": "桃園", "city_full": "桃園市", "total_districts": 13, "batch": 5, "date": "2026-12-04",
            "districts": list(slugs),
            "done_batches": [{"batch": 1, "districts": ["taoyuan-district", "daxi"]}, {"batch": 2, "districts": ["zhongli", "luzhu"]},
-                            {"batch": 3, "districts": ["longtan", "dayuan"]}, {"batch": 4, "districts": ["fuxing"]}],
-           "pending_batches": [{"batch": 6, "districts": ["pingzhen", "guanyin"]}, {"batch": 7, "districts": ["yangmei", "bade"]}],
+                            {"batch": 3, "districts": ["longtan", "dayuan"]}, {"batch": 4, "districts": ["fuxing"]},
+                            {"batch": 6, "districts": ["pingzhen", "guanyin"]}, {"batch": 7, "districts": ["yangmei", "bade"]}],   # 6、7 批 repo 已上線：假樹是 repo 複本，done_batches 要跟著寫，否則 preflight 的完成數比對（towns_status）誤報
            "culture_bureau": "桃園市政府文化局", "page_ids": {"taoyuan-district": "taoyuan-taoyuan"}, "city_page_id": "taoyuan"}
     if run:
         cfg["run"] = run
     work.mkdir(parents=True, exist_ok=True)
     (work / "batch.yaml").write_text(yaml.safe_dump(cfg, allow_unicode=True, sort_keys=False), encoding="utf-8")
     return work / "batch.yaml"
+
+
+def copy_batch_yaml_pending(src: Path, dst: Path):
+    """find-next 的測試要有下一批可接：把 min_batch_yaml 為對齊 repo 現況而放進 done_batches 的 6、7 批（批號 > 本批）還原成 pending_batches 再複製。"""
+    cfg = yaml.safe_load(src.read_text(encoding="utf-8"))
+    n = int(cfg["batch"])
+    cfg["pending_batches"] = [x for x in cfg["done_batches"] if int(x["batch"]) > n]
+    cfg["done_batches"] = [x for x in cfg["done_batches"] if int(x["batch"]) <= n]
+    dst.write_text(yaml.safe_dump(cfg, allow_unicode=True, sort_keys=False), encoding="utf-8")
 
 
 # ============================================================================ selftest
@@ -3254,6 +3265,10 @@ def selftest():
         nonlocal ok
         print(("PASS " if cond else "FAIL ") + name + (f"：{extra}" if (extra and not cond) else ""), flush=True)
         ok = ok and bool(cond)
+    # 0) 區名剝尾（區鎮鄉市；剝完少於 2 字不剝）
+    for nm, want in (("中壢區", "中壢"), ("集集鎮", "集集"), ("仁愛鄉", "仁愛"), ("南投市", "南投"), ("新市區", "新市"), ("北區", "北區"), ("新市", "新市")):
+        check(f"S0 strip_district_suffix {nm}→{want}", strip_district_suffix(nm) == want, strip_district_suffix(nm))
+    check("S0 計畫 §3 列含鎮鄉市（批號列解析）", plan_batch_rows("| NT-S1 | 批 1 | **集集鎮、竹山鎮** | x |") == {1: {"集集", "竹山"}})
     # 1) 判定表（冒煙測試 T4／T5 的實測長相＋用量上限的假想長相）
     C = Batch.classify
     mk = lambda out, rc=0, err="", to=False: Res(rc, out, err, to)
@@ -3439,6 +3454,19 @@ def selftest():
     fx = make_fixture(base / "fake")
 
     only = [x for x in os.environ.get("RB_ST_ONLY", "").split(",") if x]       # 開發用：只跑指定的真 git 情境（逗號分隔函式名）
+    # 假樹是 repo 的複本（prep_tree），所以 S2 起的情境依賴 repo 現況：min_batch_yaml 宣告的已上線區數必須等於 repo 真實完成數
+    # （拿掉本批兩區之前）。repo 往前推進、這兩個數字對不上時，明確 SKIP 並寫原因，不讓 preflight 的完成數比對在 S2 裡誤報。
+    try:
+        _cfg = yaml.safe_load(min_batch_yaml(base / "_probe").read_text(encoding="utf-8"))
+        _want = sum(len(x["districts"]) for x in _cfg["done_batches"])
+        _r = run_proc([str(PY_REPO if PY_REPO.exists() else sys.executable), "scripts/towns_status.py", "taoyuan", "--json"], ROOT, 300)
+        _have = sum(1 for u in chain_run.towns_units(_r.out or "").values() if u.get("done")) - len(_cfg["districts"])
+    except Exception as e:
+        _want, _have = -1, f"無法取得（{e!r}）"
+    if _want != _have:
+        print(f"SKIP S2 起的整條假模型情境：repo 的 taoyuan 已上線區數（扣掉本批兩區）＝{_have}，min_batch_yaml 的 done_batches 宣告 {_want}；"
+              "假樹是 repo 複本、情境依賴 repo 現況。請讓 min_batch_yaml 的 done_batches 對上 repo 再跑", flush=True)
+        only = ["__skip_repo_state__"]
 
     def scenario(name, beh, expect, kill_at=None):
         if only:
@@ -3460,7 +3488,11 @@ def selftest():
                 if st == RUNNING:
                     hit = True
                     break
-            os.killpg(p.pid, signal.SIGKILL)
+            try:
+                os.killpg(p.pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):      # macOS：程序已先結束（殭屍）時對群組送訊號回 EPERM，不是權限問題；hit 為 False 會讓下面的 check 明確 FAIL
+                if p.poll() is None:                            # 程序還活著卻送不了訊號＝真的權限問題，不吞
+                    raise
             p.wait()
             check(f"{name}：在 {kill_at} RUNNING 時殺掉", hit)
         r = subprocess.run(cmd, capture_output=True, text=True)
@@ -3536,9 +3568,10 @@ def selftest():
         lst = (w / "commit-list.txt").read_text() if (w / "commit-list.txt").exists() else ""
         idx = final_text(w, "site/data/pages-index.json")
         city = final_text(w, "site/pages/taoyuan.html")
-        check("S8 機械鏈中一區失敗：該區 NEEDS_REVIEW、共用檔依 GO 區重產（索引無失敗區、市級頁 8/13）、commit 清單不含失敗區、exit 10",
+        nd = sum(len(x["districts"]) for x in yaml.safe_load((w / "batch.yaml").read_text(encoding="utf-8"))["done_batches"]) + 1      # 已上線區數＋GO 的 xinwu（不寫死：隨 min_batch_yaml 的 done_batches）
+        check("S8 機械鏈中一區失敗：該區 NEEDS_REVIEW、共用檔依 GO 區重產（索引無失敗區、市級頁「GO 區＋已上線區」/13）、commit 清單不含失敗區、exit 10",
               r.returncode == 10 and led["districts"]["guishan"]["state"] == NR and led["districts"]["xinwu"]["state"] == "ACTIVE" and "guishan" not in lst
-              and "xinwu" in lst and "guishan" not in idx and "8 / 13" in city, r.stdout[-500:])
+              and "xinwu" in lst and "guishan" not in idx and f"{nd} / 13" in city, r.stdout[-500:])
     scenario("s8_chainfail", {"ext_fail": ["upload:taoyuan-guishan"]}, e_chain)
 
     # R：--retry-nr（collect 這種「還沒有任何產出」的階段被判 NEEDS_REVIEW 後，同一條指令再跑不會重試——批 6 首跑的情形）
@@ -4175,8 +4208,9 @@ def selftest():
         hp = gt(w, "show", "HEAD:scripts/hero-prompts.yaml")
         city = gt(w, "show", "HEAD:site/pages/taoyuan.html")
         ck("G22b 中1：最後驗收 NO-GO 區定點修失敗＝NR（exit 10）、另一區上線", r.returncode == 10 and led["districts"]["guishan"].get("state") == NR and led["districts"]["xinwu"].get("state") != NR, f"rc={r.returncode} {r.stdout[-300:]}")
-        ck("G22b 中1：NR 後重產——commit 的 pages-index／hero-prompts／市級頁都沒有 guishan 條目、市級頁 8 / 13",
-           "taoyuan-guishan" not in pi and "taoyuan-guishan" not in hp and "8 / 13" in city and "taoyuan-xinwu" in pi, f"pi={'taoyuan-guishan' in pi} hp={'taoyuan-guishan' in hp} city8={'8 / 13' in city}")
+        nd = sum(len(x["districts"]) for x in yaml.safe_load((w / "batch.yaml").read_text(encoding="utf-8"))["done_batches"]) + 1      # 已上線區數＋GO 的 xinwu（隨 min_batch_yaml，不寫死）
+        ck("G22b 中1：NR 後重產——commit 的 pages-index／hero-prompts／市級頁都沒有 guishan 條目、市級頁「GO 區＋已上線區」/ 13",
+           "taoyuan-guishan" not in pi and "taoyuan-guishan" not in hp and f"{nd} / 13" in city and "taoyuan-xinwu" in pi, f"pi={'taoyuan-guishan' in pi} hp={'taoyuan-guishan' in hp} city{nd}={f'{nd} / 13' in city}")
         ck("G22b 樹乾淨", gclean(w), gdirty(w))
         return R
 
@@ -4246,6 +4280,9 @@ def selftest():
         R = []
         ck = lambda n, c, e="": R.append((n, bool(c), e))
         w, fxd = gprep("g25_nr", {"districts": {"guishan": {"write": "fail_always"}}})
+        cfg25 = yaml.safe_load((w / "batch.yaml").read_text(encoding="utf-8"))      # 收官的接批邏輯（SUMMARY 的 NR 擋接批句）要有 pending 才會跑：done_batches 照舊（preflight 比對 repo 現況用），另外補 pending
+        cfg25["pending_batches"] = [x for x in cfg25["done_batches"] if int(x["batch"]) > int(cfg25["batch"])]
+        (w / "batch.yaml").write_text(yaml.safe_dump(cfg25, allow_unicode=True, sort_keys=False), encoding="utf-8")
         r = grun(w, fxd)
         led, ev, calls = gled(w)
         ck("G25 前提：guishan NR、xinwu 上線、exit 10、收官做完", r.returncode == 10 and led["districts"]["guishan"]["state"] == NR and led["batch_stages"]["wrap"]["state"] == DONE, f"rc={r.returncode} {r.stdout[-200:]}")
@@ -4253,7 +4290,7 @@ def selftest():
         root = Path(tempfile.mkdtemp(prefix="rb_fn_", dir=str(base)))
         dd = root / "geo-ty-b5"
         dd.mkdir()
-        shutil.copy2(w / "batch.yaml", dd / "batch.yaml")
+        copy_batch_yaml_pending(w / "batch.yaml", dd / "batch.yaml")
         shutil.copy2(w / "ledger.json", dd / "ledger.json")
         lines = []
         code, found = find_next(root, out=lines.append)
@@ -4391,7 +4428,7 @@ def selftest():
         root = Path(tempfile.mkdtemp(prefix="rb_fn_", dir=str(base)))
         dd = root / "geo-ty-b5"
         dd.mkdir()
-        shutil.copy2(w / "batch.yaml", dd / "batch.yaml")
+        copy_batch_yaml_pending(w / "batch.yaml", dd / "batch.yaml")
         shutil.copy2(w / "ledger.json", dd / "ledger.json")
         lines = []
         code, found = find_next(root, out=lines.append)

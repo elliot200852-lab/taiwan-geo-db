@@ -10,6 +10,11 @@ stdout 只給摘要與路徑。只收程式判得準的條；判不準的只標 
     .venv/bin/python3 scripts/page_gate.py --county taoyuan --slug guishan --work <work夾> --page <別處的區頁.md>
     .venv/bin/python3 scripts/page_gate.py --coverage [--out <geo-lessons-coverage.md>]   # 產 LESSONS 覆蓋清單（不查頁）
     .venv/bin/python3 scripts/page_gate.py --selftest
+    .venv/bin/python3 scripts/page_gate.py <頁.md> --cross <同批別區頁.md>[,…]   # 同批互驗（單跑，不跑 gate；也可加在上面的完整 gate 指令後，結果併入 gate.md）
+
+同批互驗（--cross）：列出本頁出現「對方區名」（全名與剝尾後名，如 集集鎮／集集）的行號與原句片段，並標是否在引號（「」『』〈〉《》）內：
+  在引號內＝INFO（多半是引文，例如來源原文的四至）；不在引號內＝REVIEW（寫手可能寫到對方頁的內容）。**不改 PASS／FAIL 判定與 exit code。**
+  對方區名取對方頁 front matter 的 name；剝尾用 townname.strip_district_suffix（剝一個「區鎮鄉市」，剝完少於 2 字不剝）。
 
 輸入：頁＝content/<county>/<slug>.md（或 --page）；factmap＝<work>/<slug>-factmap.txt（或 --factmap）。
 輸出：gate.md（預設 <work>/gate.md，可用 --out 改）。**不動 repo 的 site/、content/**：build 與兩支 shell/py 閘都在
@@ -42,6 +47,7 @@ import yaml
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 sys.path.insert(0, str(HERE))
+from townname import strip_district_suffix  # noqa: E402
 import towns_status as ts  # noqa: E402  (只借常數、parse、body_chars、check_image_dup；不改它)
 
 SECTIONS = ["定位速覽", "自然地理", "人文地理", "教學特點", "說書稿切分提示"]
@@ -75,6 +81,7 @@ RULES = {
     "G18": ("模板 §C", "年份用阿拉伯數字（國字年份 REVIEW）"),
     "G19": ("L23", "清曆／日本年號出現處（REVIEW，要確認已換算並標清曆／日治）"),
     "G20": ("L77", "用詞：獵奇貶抑詞、引號外的日治官方用語（REVIEW）"),
+    "G21": ("RUNBOOK 同批互驗（L47）", "同批互驗 --cross：本頁引號外出現對方區名（REVIEW；只有給 --cross 才跑）"),
 }
 
 # --- 覆蓋清單的人工分類（只列「有機器檢查到的」；其餘一律歸「無法機械檢查」） ---
@@ -365,6 +372,64 @@ def scan_review_terms(pg, rep):
                     rep.add("REVIEW", "G20", f"{rel}:{n}", f"日治官方用語「{m.group(0)}」在引號外（L77：只准引號內並標說話者）")
 
 
+# ---------------------------------------------------------------- 同批互驗（--cross）
+_QUOTE_PAIRS = {"「": "」", "『": "』", "〈": "〉", "《": "》"}
+
+
+def _quote_spans(line):
+    """行內所有成對引號的 (起, 迄) 區間（含括號本身；不跨行）。"""
+    spans = []
+    for op, cl in _QUOTE_PAIRS.items():
+        for m in re.finditer(re.escape(op) + "[^" + re.escape(cl) + "]*" + re.escape(cl), line):
+            spans.append((m.start(), m.end()))
+    return spans
+
+
+def cross_scan(page_path, other_paths):
+    """回 [(行號, 對方區名, 命中字串, 是否在引號內, 原句片段)]。同一行同一對方只報一次（全名優先於剝尾名）。"""
+    pg = Path(page_path).read_text(encoding="utf-8").splitlines()
+    hits = []
+    for op in other_paths:
+        try:
+            fm, _ = ts.parse(Path(op))
+        except Exception:
+            fm = {}
+        name = str((fm or {}).get("name") or "").strip()
+        if not name:
+            m = re.search(r"^name:\s*(\S+)", Path(op).read_text(encoding="utf-8"), re.M)
+            name = m.group(1) if m else Path(op).stem
+        forms = sorted({name, strip_district_suffix(name)}, key=len, reverse=True)
+        for n, ln in enumerate(pg, 1):
+            # 每個出現位置都看（長名先佔位，剝尾名落在長名裡面的不重算）；任一次在引號外＝REVIEW。
+            spans, taken = _quote_spans(ln), []
+            occ = []
+            for f in forms:
+                i = ln.find(f)
+                while i >= 0:
+                    if not any(a <= i < b for a, b in taken):
+                        taken.append((i, i + len(f)))
+                        occ.append((i, f, any(a <= i < b for a, b in spans)))
+                    i = ln.find(f, i + 1)
+            if not occ:
+                continue
+            out = [o for o in occ if not o[2]]
+            i, f, _ = (out or sorted(occ))[0]
+            inq = not out
+            snip = ln.strip()
+            j = snip.find(f, max(0, i - (len(ln) - len(ln.lstrip()))))
+            j = j if j >= 0 else snip.find(f)
+            snip = ("…" if j > 20 else "") + snip[max(0, j - 20):j + len(f) + 30] + ("…" if j + len(f) + 30 < len(snip) else "")
+            hits.append((n, name, f, inq, snip))
+    return sorted(hits)
+
+
+def render_cross(hits, page_path):
+    L = []
+    for n, name, f, inq, snip in hits:
+        L.append(f"{'INFO' if inq else 'REVIEW'} {page_path}:{n}｜對方「{name}」命中「{f}」｜{'在引號內' if inq else '不在引號內'}｜{snip}")
+    return L
+
+
 # ---------------------------------------------------------------- 圖跨頁重複（借 towns_status）
 def check_image_dup_rule(pg, rep, tree, rel_md):
     old = (ts.ROOT, ts.CONTENT, ts.DUP_BASELINE)
@@ -574,7 +639,7 @@ def classify_names(pg, tree, rep):
                 if (nm, n) in seen:
                     continue
                 seen.add((nm, n))
-                if nm in names or nm.rstrip("區鄉鎮市") in names:
+                if nm in names or strip_district_suffix(nm) in names:
                     rows.append((nm, n, "a 站內頁名", "pages-index／主題／本頁 ##", "符"))
                 elif nm in own_segs:
                     rows.append((nm, n, "b 外部來源頁名", own_segs[nm][:50], "符"))
@@ -867,6 +932,23 @@ def selftest():
         rv = {it[1] for it in rep.items if it[0] == "REVIEW"}
         check("REVIEW 掃描：G18 國字年份、G19 年號；引號內『理蕃』不報 G20", {"G18", "G19"} <= rv and "G20" not in rv, str(sorted(rv)))
 
+        # 同批互驗 --cross：引號內 INFO、引號外 REVIEW；不改 exit
+        pa, pb = tmp / "xa.md", tmp / "xb.md"
+        pa.write_text("---\nid: t-aa\nname: 甲鎮\n---\n## 自然地理\n國圖記：「北接乙鄉，南臨丙市。」\n本鎮東邊是乙鄉的山。\n與新市無關，北區也不報。\n", encoding="utf-8")
+        pb.write_text("---\nid: t-bb\nname: 乙鄉\ncounty: 測\ntype: 鄉\n---\n## 自然地理\n", encoding="utf-8")
+        ch = cross_scan(pa, [pb])
+        check("cross：引號內 1 筆 INFO、引號外 1 筆 REVIEW（全名「乙鄉」；剝尾名只剝一字故同行不重報）", [(h[0], h[3]) for h in ch] == [(6, True), (7, False)], str(ch))
+        pc = tmp / "xc.md"
+        pc.write_text("---\nid: t-cc\nname: 新市區\n---\n## 自然地理\n", encoding="utf-8")
+        ch = cross_scan(pa, [pc])
+        check("cross：對方「新市區」剝尾名「新市」命中本頁第 8 行（不在引號）", [(h[0], h[2], h[3]) for h in ch] == [(8, "新市", False)], str(ch))
+        check("cross：北區不剝尾", strip_district_suffix("北區") == "北區" and strip_district_suffix("集集鎮") == "集集" and strip_district_suffix("新市") == "新市")
+        import io, contextlib
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = main([str(pa), "--cross", str(pb)])
+        check("cross 單跑：exit 0、輸出含 INFO 與 REVIEW", rc == 0 and "INFO" in buf.getvalue() and "REVIEW" in buf.getvalue(), buf.getvalue())
+
         # 覆蓋清單
         lp = ROOT / "docs" / "LESSONS-towns.md"
         if lp.exists():
@@ -894,6 +976,8 @@ def selftest():
 # ---------------------------------------------------------------- main
 def main(argv=None):
     ap = argparse.ArgumentParser(description="區頁機械收稿閘")
+    ap.add_argument("page_pos", nargs="?", metavar="頁.md", help="（搭配 --cross 單跑）本頁路徑")
+    ap.add_argument("--cross", help="同批別區頁（逗號分隔多份）：列出本頁出現對方區名的行（引號內＝INFO，引號外＝REVIEW；不改 PASS／FAIL）")
     ap.add_argument("--county")
     ap.add_argument("--slug")
     ap.add_argument("--work", help="work 夾；factmap 預設 <work>/<slug>-factmap.txt，gate.md 預設寫到 <work>/gate.md")
@@ -924,6 +1008,22 @@ def main(argv=None):
         print(f"覆蓋清單：完全 {f}／部分 {p}／無法機械檢查 {n}（共 {len(uniq)} 條）\n輸出：{out}")
         return 0
 
+    cross_paths = [Path(x.strip()) for x in (a.cross or "").split(",") if x.strip()]
+    if a.cross is not None:
+        miss = [str(x) for x in cross_paths if not x.is_file()]
+        if not cross_paths or miss:
+            print(f"ERROR --cross 的檔不存在或沒給：{miss or a.cross}")
+            return 2
+        if not (a.county and a.slug):                       # 單跑：只做互驗
+            pp = Path(a.page or a.page_pos or "")
+            if not pp.is_file():
+                print("ERROR --cross 單跑要給本頁路徑（位置參數或 --page）")
+                return 2
+            hits = cross_scan(pp, cross_paths)
+            print(f"page_gate --cross {pp}：對方 {len(cross_paths)} 頁｜命中 {len(hits)} 行（INFO {sum(1 for h in hits if h[3])}／REVIEW {sum(1 for h in hits if not h[3])}；不影響 PASS／FAIL）")
+            for ln in render_cross(hits, pp):
+                print("  " + ln)
+            return 0
     if not a.county or not a.slug:
         print("ERROR 要給 --county 與 --slug（或 --selftest／--coverage）")
         return 2
@@ -944,6 +1044,13 @@ def main(argv=None):
         return 2
 
     rep, extra = gate(a.county, a.slug, page, factmap, not a.no_fetch, not a.no_build)
+    cross_lines = []
+    if cross_paths:                                         # 併入 gate.md：引號內 INFO 寫 notes，引號外 REVIEW 加進清單（G21）；不改判定
+        for h in cross_scan(page, cross_paths):
+            if h[3]:
+                rep.notes.append(f"INFO 同批互驗 {page}:{h[0]}｜對方「{h[1]}」命中「{h[2]}」（在引號內）｜{h[4]}")
+            else:
+                rep.add("REVIEW", "G21", f"{page}:{h[0]}", f"同批互驗：對方「{h[1]}」命中「{h[2]}」（不在引號內）｜{h[4]}")
     text, status = render(rep, extra, a.county, a.slug, str(page))
     atomic_write(out, text)
     print(f"page_gate {a.county}/{a.slug}：{status}｜FAIL {rep.count('FAIL')}／REVIEW {rep.count('REVIEW')}／SKIP {rep.count('SKIP')}")

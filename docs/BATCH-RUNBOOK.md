@@ -154,13 +154,13 @@ git restore site/                     # build 產物先還原，機械鏈才正�
 
 **6. 修正**（主對話自己動手）：照查核報告高／中／低逐條裁決，記到 `<work>/<slug>-fixes.md`；改完重跑步驟 4 的 fact_gate（重抽重填 factmap 編號）與 towns_status。把改了哪幾行記下來，貼進 fresh 驗收派工訊息。
 
-**7. fresh 驗收**（1 支 Sonnet）：prompt＝「完整讀 `<briefs>/<城市碼>-b<N>-accept-common.md` 照做。本頁專屬：〔修正輪改了哪幾行、要特別驗什麼〕。驗收對象＝主對話修正後的版本，報告開頭寫行數。」判定只認 hand-back。NO-GO＝主對話修 → 定點複驗（同一份單、只驗那幾條）→ GO 才往下。
+**7. fresh 驗收**（1 支 Sonnet）：派前先預產每區 fresh 讀本（`<W>/packs/` 沒有就是沒跑）：`.venv/bin/python3 scripts/spec_pack.py --stage fresh --county <縣市 id> --slug <slug> --name <區名> --batch <N> --briefs <briefs> --city-code <城市碼> --out <W>/packs/fresh-<slug>.md`。prompt＝「完整讀 `<briefs>/<城市碼>-b<N>-accept-common.md` 照做。本頁專屬：〔修正輪改了哪幾行、要特別驗什麼〕。驗收對象＝主對話修正後的版本，報告開頭寫行數。」判定只認 hand-back。NO-GO＝主對話修 → 定點複驗（同一份單、只驗那幾條）→ GO 才往下。
 
-**8. 上線機械鏈**（1 支 Sonnet）：prompt＝「完整讀 `<briefs>/<城市碼>-b<N>-chain-common.md` 照做。」內容：圖片鏈、hero（low，David 已授權不必問；重生上限 2 次，舊版另存 `<work>/chain-<slug>-hero-vN.webp`）、Drive 子夾 `<城市>-<slug>`（＝頁面 id）（`gws` 回查 name、trashed＝false、parents＝根夾；腳本要求新建**根層**夾＝不建夾、該區 NEEDS_REVIEW、不 commit）、build、golden、來源標題（全掃會重寫無關條目，只留本批新增）、HANDOFF 進度行、計畫回填（append-only）。
+**8. 上線機械鏈**（1 支 Sonnet）：prompt＝「完整讀 `<briefs>/<城市碼>-b<N>-chain-common.md` 照做。」內容：圖片鏈、hero（low，David 已授權不必問；重生上限 2 次，舊版另存 `<work>/chain-<slug>-hero-vN.webp`）、Drive 子夾 `<城市>-<slug>`（＝頁面 id）（`gws` 回查 name、trashed＝false、parents＝根夾；腳本要求新建**根層**夾＝不建夾、該區 NEEDS_REVIEW、不 commit）、build、golden、來源標題（全掃會重寫無關條目，只留本批新增）、（手填來源標題一律標「（PDF）」或「（DOCX）」並附公告日）、HANDOFF 進度行、計畫回填（append-only）。
 
 **9. 本機 commit**（主對話）：先移除 `.git/info/exclude` 的在製品行；`git diff --cached --stat` 確認只有本批檔；一批一個 commit（manifest、source-titles、search-index 拆不開）；**不 push**。message 寫區名、字數／教學％／圖／源、fact_gate、查核與驗收結論、計畫回填。
 
-**10. 整批最後驗收**（1 支 Opus）：prompt＝「完整讀 `<briefs>/<城市碼>-b<N>-final-acceptance.md` 照做。」報告 `<work>/final-acceptance.md`，C 節＝給下一批的教訓。NO-GO＝主對話照行號定點修、補 commit；字面替換以 grep 驗，需要時請它定點複驗。
+**10. 整批最後驗收**（1 支 Opus）：派前先預產讀本：批級 `--stage final`（同上參數，`--slug <第一區 slug> --out <W>/packs/final-<第一區 slug>.md`）與每區 `--stage fresh`（重產，因頁面已改）；`<W>/packs/` 缺檔就先補。prompt＝「完整讀 `<briefs>/<城市碼>-b<N>-final-acceptance.md` 照做。」報告 `<work>/final-acceptance.md`，C 節＝給下一批的教訓。NO-GO＝主對話照行號定點修、補 commit；字面替換以 grep 驗，需要時請它定點複驗。
 
 **11. push → CI → verify**：
 ```bash
@@ -188,6 +188,7 @@ git restore site/                     # build 產物先還原，機械鏈才正�
 
 ## 修訂
 
+- 2026-12-08：南投批 1 回饋。①`fill_brief.py` 偵測表格裸【填】列 REVIEW（行號、欄名）、已存在且【填】較少的輸出拒絕覆寫（exit 4，`--force` 才蓋）、寫完印體積與距上限剩餘 bytes（同源 `brief_lint.py`）；②步驟 7、10 前加 spec_pack 預產讀本指令（`run_batch.py` 本就在 verify_loop 派驗收前自產）；③`run_batch.py` 區名剝尾改共用函式 `strip_district_suffix`（剝一個「區鎮鄉市」尾字，剝完少於 2 字不剝）；④`page_gate.py --cross` 同批互驗；⑤五份範本〈開工第一步〉加臨時腳本註記、步驟 8 加手填來源標題標註。
 - 2026-12-06：預設改回手動流程（David 撤回 run_batch 自動封包，桃園批 7 起）；頁首加說明，〈自動流程入口〉降為參考。批 7 手動跑完 13/13。
 - 2026-12-05：產線瘦身落地。①最上方新增〈自動流程入口〉（`run_batch.py --batch <work>/batch.yaml`、階段對零件對照、進度讀台帳與 `SUMMARY.md`；一律以 `run_batch.py --help` 為準）；②原步驟 0–14 標為〈手動流程（備援）〉、編號不變；③停手點依瘦身規格 §6-5 改寫（§1、§3 標題、步驟 8、步驟 11、步驟 14：改成重試一次、該區 NEEDS_REVIEW、`PUSH_FAILED` 後結束）；④七份範本第 3 行改固定標記 `<!--TEMPLATE-ONLY-->`，舊第 3 行的手動填單規則搬進備援步驟 1；範本新增〈開工第一步〉（讀本與零件腳本）與〈附錄 Z〉（手動備援，原手動步驟保留（指令與規格不變，敘述略有濃縮））。
 - 2026-12-05：桃園批 5 後微調（範本第 3 行七份一致並加「分叉槽只留一種」；prep-common 重排工具路徑行補「結構範本」、本區重點補兩區批版型、轄區列槽名統一並註三種寫法對應三個輸出；chain-common 補 hero 地形詞照區單、`fetch_source_titles.py` 無 argparse 警告；district-writer／check 互不越界句收斂為全頁一行〔段三〕；LESSONS 併入 L84–L87、L56／L70 併入他條）。

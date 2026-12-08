@@ -24,6 +24,7 @@ cwd＝`/Users/Dave/MyWork/taiwan-geo-db`，Python 一律 `.venv/bin/python3`（h
 ⚠ **撞名注意**：`scripts/hero-prompts.yaml` 已有的 key（含市級母本與已上線各區；開跑時自己 `grep -n '^【填：縣市 id，例 taoyuan】' scripts/hero-prompts.yaml` 列出）；本批新 key 是 **【填：本批新 id 清單】**（開跑時 `grep -n '^<新 id>' scripts/hero-prompts.yaml` 應 0 命中；也 `grep -n '<slug>' scripts/hero-prompts.yaml` 看別縣市有無同拼音 key）。`gen_hero_images.py --only`（逗號分隔）、`fetch_images.py --only`（空白分隔）都是**整個 id 精確比對**，不會誤中市級頁或已上線各區；**每個指令都要貼出實際跑的 id**，漏掉城市前綴會動到別頁的 hero 或圖。
 
 ## 開工第一步：讀本
+- 臨時腳本一律寫成檔案、用 python 跑；不要用 ugrep 對中文寫 `.{0,N}`、不要在 bash 3.2 用含反引號的 heredoc。
 - **讀本**（批級一份，檔名帶第一區 slug：`<W>/packs/chain-<第一區 slug>.md`，腳本已備好）已收計畫 §3、§4-B（本批相關條目）、§4-C、§6、`docs/HANDOFF-towns-expansion.md` 全節與 LESSONS（機械鏈）。**完整讀完**（分段讀到結尾）；步驟 9、10 回填前讀它，不必再 `grep` 原檔——但**回填裡的每個行號仍要用句子 `grep -n` 在原檔重新定位**。結尾「未納入清單」列的項目、或讀本寫「切片失敗」：照手動備援 `docs/batch-templates/manual-fallback.md`〈chain-common〉Z-1 直接開原檔讀，不停手、不問問題。
 - 本批機械鏈正常由 `run_batch.py` 內的 `chain_run` 依下列步驟序執行；**本單是同一組步驟的規格，驅動腳本失敗或由你接手時照本單手動做**。
 

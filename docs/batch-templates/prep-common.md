@@ -40,6 +40,7 @@ cwd＝`/Users/Dave/MyWork/taiwan-geo-db`（Python 用 `.venv/bin/python3`，內�
 完成後 `touch <W>/.done-prep-<slug>`。工作夾 `<W>/` 已存在；你只建 `tmp-prep-<slug>/` 這一層。
 
 ## 開工第一步（讀腳本已備好的三個檔；你的判斷、重算、查證照舊自己做）
+- 臨時腳本一律寫成檔案、用 python 跑；不要用 ugrep 對中文寫 `.{0,N}`、不要在 bash 3.2 用含反引號的 heredoc。
 cwd＝`/Users/Dave/MyWork/taiwan-geo-db`。下列產物腳本已備好（指令見 prompt；缺或 STATUS 非 OK 時走手動備援 `docs/batch-templates/manual-fallback.md`〈prep-common〉）。
 1. **讀本＝`<W>/packs/prep-<slug>.md`**（逐字切出，每段標來源檔、節名、bytes；只收本區那一段「本區重點」，同批另一區的段落不在內，你不准假設它寫了什麼）。已收：LESSONS 關卡標「prep」的全部條目、城市計畫的 §1、§1-A、§2-A、§2-B、§3、§4、§8-2 全節、計畫中提到本區名或別名的行、`docs/HANDOFF-towns-expansion.md` 的 §0-【填：城市代號，例 TY】。**完整讀完讀本**（分段讀到結尾）。讀本不存在、開頭寫「切片失敗」、或結尾「未納入清單」列了項目：STATUS 不是 OK 的項目照手動備援 Z-1 的原清單直接開原檔讀（不停手、不當作讀過）。讀本**不收**的另讀原檔：計畫的 §5、§6、§7；HANDOFF 該市節的進度斷點最末幾條；底稿 `~/MyWork/_workspace/geo-【填：城市碼，例 ty】-plan/research.md` 與本區有關的節；市級母本全文；上一批最後驗收報告 C 節與紅隊報告的 R 清單與末節。
 2. **一手資料包 `<W>/collect/<slug>/`**（人口、面積、名次、BOCH 13 表雙篩、區公所標準頁、本區關鍵詞定位、Commons 候選與拼版；讀它的 `SUMMARY.md`）。要查的內容與要寫進報告的口徑照下面「共通」各點；**「自己重算」「自己判」的要求不變，只是重算的工具換成這包**：人口抽 1 筆 `pop-raw.csv` 原列核對、BOCH 抽 ≥3 筆回 `boch-raw/*.json` 核對、差集逐筆自己判、`kw-hits.md` 的 0 命中**不等於不存在**（逐條再實查）。

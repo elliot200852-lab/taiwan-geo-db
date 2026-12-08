@@ -36,6 +36,9 @@ import sys
 import tempfile
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from townname import strip_district_suffix  # noqa: E402
+
 ROOT = Path(__file__).resolve().parent.parent
 WS = Path.home() / "MyWork" / "_workspace"
 
@@ -365,7 +368,7 @@ def find_one(pattern):
 
 def default_aliases(name, county_name=""):
     """預設別名＝區名去掉區／鄉／鎮／市；但簡稱等於縣市名簡稱的不收（南投市→「南投」＝南投縣，會讓計畫每一行都算「提到本區」）。"""
-    stem = re.sub(r"[區鄉鎮市]$", "", name)
+    stem = strip_district_suffix(name)
     if len(stem) < 2 or stem == name or (county_name and stem == re.sub(r"[市縣]$", "", county_name)):
         return []
     return [stem]

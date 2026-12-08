@@ -45,7 +45,8 @@ batch.yaml（本批設定；run_batch.py 與 brief_lint.py 共用，欄位全部
   slot_defaults: {"槽內文字": "值"}    本批固定的槽值（機械值之後、槽值檔之前的層）
   lint: …                    見 brief_lint.py 檔頭
 
-退出碼：0＝全填完（STATUS OK）｜1＝槽名對不上或值有誤（STATUS FAIL，不寫檔）
+退出碼：0＝全填完（STATUS OK；輸出若有表格裸【填】另列 REVIEW，不改退出碼）｜1＝槽名對不上或值有誤（STATUS FAIL，不寫檔）
+        4＝目標檔已存在且其【填】數少於這次將寫出的（下游已就地補過）→ 拒絕覆寫、不寫檔；確定要蓋掉加 --force
         2＝輸入缺漏／參數錯（不寫檔）｜3＝已寫檔、但還有未填的槽（STATUS PARTIAL；清單在摘要與 fill/*.todo.yaml）
 不等人輸入、不連網、無逾時問題。
 """
@@ -499,6 +500,35 @@ def load_slots(path):
     return {str(k): v for k, v in d.items()}
 
 
+def bare_table_cells(text):
+    """輸出裡「表格格內的裸【填】」（`|` 包夾、沒有槽名，fill_brief 不處理）。
+    回傳 [(輸出行號, 欄名, 格內文字)]；欄名取同一張表第一列（表頭）對應欄，找不到給「?」。"""
+    out, head = [], None
+    for i, ln in enumerate(text.split("\n"), 1):
+        st = ln.strip()
+        if not st.startswith("|"):
+            head = None
+            continue
+        cells = [c.strip() for c in re.split(r"(?<!\\)\|", st)[1:-1]] if st.endswith("|") else [c.strip() for c in re.split(r"(?<!\\)\|", st)[1:]]
+        if head is None:
+            head = cells
+        for j, c in enumerate(cells):
+            if re.search(r"【填(?!：)", c):
+                out.append((i, head[j] if j < len(head) else "?", c[:30]))
+    return out
+
+
+def size_limit(B, out_name, work_cfg=None):
+    """體積上限 bytes；同源 brief_lint.SIZE_KB／role_of／batch.yaml lint.size_kb、lint.kb。回傳 (role, limit_bytes 或 None)。"""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import brief_lint as bl          # 延遲 import：brief_lint 檔頭 import 本檔，頂層互 import 會循環
+    role, _ = bl.role_of(out_name, B.cc, B.N)
+    cfg = B.cfg.get("lint") or {}
+    kb = int(cfg.get("kb") or 1000)
+    sizes = {**bl.SIZE_KB, **(cfg.get("size_kb") or {})}
+    return role, (sizes[role] * kb if role in sizes else None)
+
+
 def write_atomic(p, s):
     p = Path(p)
     p.parent.mkdir(parents=True, exist_ok=True)
@@ -538,6 +568,7 @@ def make_parser():
     ap.add_argument("--out-dir", dest="out_dir", help="派工單輸出夾；預設 <work>/briefs")
     ap.add_argument("--templates", default=str(TPL_DIR), help="範本夾；預設 docs/batch-templates")
     ap.add_argument("--sources", help="sources.yaml；預設 batch.yaml 的 sources 或 docs/<county>-sources.yaml")
+    ap.add_argument("--force", action="store_true", help="目標輸出檔已存在且其【填】數少於這次將寫出的（下游已就地補過）時，預設拒絕覆寫；加此旗才覆寫")
     ap.add_argument("--audit", action="store_true", help="白名單槽名 vs 範本對帳（不填單）")
     ap.add_argument("--selftest", action="store_true")
     ap.add_argument("--root", default=str(ROOT), help=argparse.SUPPRESS)
@@ -609,7 +640,7 @@ def main(argv=None):
         if not (Path(a.templates) / f"{t}.md").is_file():
             print(f"ERROR 範本不在：{Path(a.templates) / (t + '.md')}")
             return 2
-    results, worst = [], 0
+    results, worst, n_bare = [], 0, 0
     try:
         for t in tpls:
             results.append(run_template(a, B, t, a.slug))
@@ -638,6 +669,20 @@ def main(argv=None):
         lines.append("STATUS: FAIL（槽名對不上或值有誤；沒有寫任何檔）")
         print("\n".join(lines))
         return 1
+    if not a.force:
+        refuse = []
+        for r in results:
+            if r["out"].is_file():
+                old_n = r["out"].read_text(encoding="utf-8").count("【填")
+                new_n = r["text"].count("【填")
+                if old_n < new_n:
+                    refuse.append((r, old_n, new_n))
+        if refuse:
+            for r, o, n in refuse:
+                lines.append(f"拒絕覆寫：{r['out']} 現有【填 {o} 處、這次將寫出 {n} 處（下游已就地補過；覆寫會蓋回）")
+            lines.append("STATUS: REFUSED（沒有寫任何檔；確定要蓋掉就加 --force）")
+            print("\n".join(lines))
+            return 4
     for r in results:
         write_atomic(r["out"], r["text"])
         fdir = Path(a.work) / "fill"
@@ -651,7 +696,25 @@ def main(argv=None):
         elif todo.exists():
             todo.unlink()
         n = len(r["unfilled"])
+        bare = bare_table_cells(r["text"])
+        n_bare += len(bare)
         lines.append(f"OUT={r['out']} ({len(r['text'].encode('utf-8')):,} bytes；刪範本行 {r['dropped']}；殘留 `【填` {r['text'].count('【填')} 處)")
+        nb = len(r["text"].encode("utf-8"))
+        try:
+            role, lim = size_limit(B, Path(r["out"]).name)
+        except Exception as e:                                   # 量不出上限不擋填單
+            role, lim = None, None
+            lines.append(f"  體積：（量不出上限：{e}）")
+        if lim:
+            lines.append(f"  體積：{nb:,} bytes；{role} 上限 {lim:,}，剩餘 {lim - nb:,} bytes" + ("（已超限！）" if nb > lim else ""))
+        else:
+            lines.append(f"  體積：{nb:,} bytes（此檔角色 {role} 無體積上限）")
+        if bare:
+            lines.append(f"  REVIEW 表格裸【填】 {len(bare)} 格（fill_brief 不處理；就地補後別重跑，重跑需 --force）：")
+            for ln_no, col, txt in bare[:8]:
+                lines.append(f"    輸出 L{ln_no} 欄「{col}」：{txt}")
+            if len(bare) > 8:
+                lines.append(f"    …餘 {len(bare) - 8} 格")
         lines.append(f"REPORT={fdir / (r['name'] + '.json')}" + (f"  TODO={todo}" if n else ""))
         if n:
             worst = 3
@@ -660,7 +723,7 @@ def main(argv=None):
                 lines.append(f"    L{e['tpl_line']} {e['text'][:46]}" + ("…" if len(e['text']) > 46 else "") + (f" #{e['occ']}" if e["of"] > 1 else ""))
             if n > 12:
                 lines.append(f"    …餘 {n - 12} 項見 REPORT／TODO")
-    lines.append("STATUS: " + ("PARTIAL（有未填槽）" if worst == 3 else "OK"))
+    lines.append("STATUS: " + ("PARTIAL（有未填槽）" if worst == 3 else "OK") + (f"；REVIEW 表格裸【填】共 {n_bare} 格" if n_bare else ""))
     if len(lines) > 60:
         lines = lines[:58] + ["…（輸出超過 60 行，其餘見各 REPORT）", lines[-1]]
     print("\n".join(lines))
@@ -834,6 +897,22 @@ def selftest():
         # 8. audit：白名單有、範本沒有 → FAIL
         code, o = quiet(["--audit", "--templates", str(tpl)])
         check(code == 2, f"audit 缺範本應 exit 2：{code}")
+        # 9. 表格裸【填】→ REVIEW 與欄名、行號；體積行；防蓋回（exit 4）／--force
+        (tpl / "district-check.md").write_text("用途：查核\n# 標題 【填：區名（兩區批兩列）】\n| 項目 | 字數 | 備註 |\n|---|---|---|\n| 自然 | 約 900 | 【填】 |\n| 人文 | 【填】 | x |\n\n- 條目：【填】\n", encoding="utf-8")
+        chk = work / "briefs" / "dm-b2-check-bb.md"
+        code, o = quiet(base + ["--template", "district-check", "--slug", "bb"])
+        check("REVIEW 表格裸【填】 2 格" in o and "L5 欄「備註」" in o and "L6 欄「字數」" in o, "裸【填】沒列欄名／行號：" + o)
+        check("剩餘 " in o and "bytes" in o, "沒印體積／剩餘 bytes：" + o)
+        n0 = chk.read_text(encoding="utf-8").count("【填")
+        chk.write_text(chk.read_text(encoding="utf-8").replace("| 約 900 | 【填】 |", "| 約 900 | 已補 |"), encoding="utf-8")
+        code, o = quiet(base + ["--template", "district-check", "--slug", "bb"])
+        check(code == 4 and "STATUS: REFUSED" in o and "已補" in chk.read_text(encoding="utf-8"), f"下游補過應拒絕覆寫 exit 4：{code}")
+        code, o = quiet(base + ["--template", "district-check", "--slug", "bb", "--force"])
+        check(code != 4 and "已補" not in chk.read_text(encoding="utf-8") and chk.read_text(encoding="utf-8").count("【填") == n0, f"--force 應覆寫：{code}")
+        # 9b. 剩餘 bytes 同源 brief_lint：區段（writer）上限 30KB；common 55KB
+        _B = Batch(work / "batch.yaml", None, str(ROOT))
+        check(size_limit(_B, "dm-b2-common-bb.md") == ("common", 55000) and size_limit(_B, "dm-b2-bb.md") == ("writer", 30000)
+              and size_limit(_B, "dm-b2-check-bb.md") == ("check", 28000) and size_limit(_B, "dm-b2-prep-common.md")[1] is None, "size_limit 與 brief_lint 常數不同源")
     for f in fails:
         print("SELFTEST FAIL:", f)
     print(f"selftest: {'FAIL ' + str(len(fails)) + ' 項' if fails else 'OK'}")
