@@ -421,10 +421,22 @@
       "type": "鎮"
     },
     {
+      "id": "nantou-nantou",
+      "name": "南投市",
+      "county": "南投縣",
+      "type": "市"
+    },
+    {
       "id": "nantou",
       "name": "南投縣",
       "county": "南投縣",
       "type": "縣"
+    },
+    {
+      "id": "nantou-puli",
+      "name": "埔里鎮",
+      "county": "南投縣",
+      "type": "鎮"
     },
     {
       "id": "nantou-zhushan",
