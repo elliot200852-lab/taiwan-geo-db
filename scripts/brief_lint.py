@@ -318,7 +318,7 @@ def main(argv=None):
         files = gather(a, work)
         given = bool(a.briefs) and all(Path(x).is_file() for x in a.briefs)
         scope = a.scope or ("given" if given else "all")
-        if not (scope in ("all", "batch", "given") or re.fullmatch(r"district:\w+", scope)):
+        if not (scope in ("all", "batch", "given") or re.fullmatch(r"district:[\w-]+", scope)):
             raise LintError(f"--scope 只認 all｜batch｜district:<slug>｜given：{scope}")
         if scope.startswith("district:") and scope.split(":", 1)[1] not in B.slugs:
             raise LintError(f"--scope {scope}：slug 不在本批 districts {B.slugs}")
