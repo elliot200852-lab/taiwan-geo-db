@@ -234,6 +234,10 @@ def run(a, root):
     _SITE["site"] = site
     if not site.pages:
         raise InputError(f"{cdir} 底下沒有 .md")
+    # 頁面 id 例外（南投市 slug nantou-city → id nantou-nantou，同 hualien-city／taoyuan-district）：
+    # --id 優先，其次本區母本 frontmatter 的 id，最後才退回 <縣市>-<slug>。
+    _own = site.by_rel(f"content/{county}/{slug}.md")
+    pid = getattr(a, "id", None) or (_own and _own.get("id") if _own and _own.get("id") != _own.get("stem") else None) or f"{county}-{slug}"
     name = a.name
     if not name:
         pg = site.by_rel(f"content/{county}/{slug}.md")
@@ -243,7 +247,7 @@ def run(a, root):
             pi = root / "site" / "data" / "pages-index.json"
             if pi.is_file():
                 for r in json.loads(rd(pi)).get("pages", []):
-                    if r.get("id") == f"{county}-{slug}":
+                    if r.get("id") == pid:
                         name = r.get("name")
     if not name:
         raise InputError("沒有 --name，也從 content／pages-index 推不出區名——請補 --name 龜山區")
@@ -333,7 +337,7 @@ def run(a, root):
                 continue
             if in_towns:
                 if re.match(r"^\s+-\s", l):
-                    if f"{county}-{slug}" in l or slug in l:
+                    if pid in l or slug in l:
                         towns_hit.append((i, l.rstrip("\r")))
                 else:
                     in_towns = False
@@ -405,7 +409,7 @@ def run(a, root):
             n = len(key_rx.findall(body))
             nk = len(key_rx.findall(blob))
             ns = len(slug_rx.findall(rec.get("id", "") or ""))
-            if (n or nk or ns) and rec.get("id") != f"{county}-{slug}":
+            if (n or nk or ns) and rec.get("id") != pid:
                 m = key_rx.search(body)
                 snip = clip(body[max(0, m.start() - 60):m.start() + 120], 60) if m else ""
                 rows.append((n, rec.get("id"), f"內文 {n} 次；title/kw {nk} 次；{snip}"))
@@ -603,6 +607,7 @@ def make_parser():
     ap.add_argument("--county", help="縣市 id，例 taoyuan")
     ap.add_argument("--slug", help="區 slug，例 guishan")
     ap.add_argument("--name", help="區名，例 龜山區（不給就從 content／pages-index 推；推不到報錯）")
+    ap.add_argument("--id", help="頁面 id（slug 與 id 尾碼不同時給，例 nantou-city→nantou-nantou；不給＝母本 frontmatter id，再不然 <縣市>-<slug>）")
     ap.add_argument("--aliases", help="別名，逗號分隔；預設＝區名去掉區／鄉／鎮／市")
     ap.add_argument("--terms", help="計畫本區行抽出的地名／詞，逗號分隔（也會逐句找）")
     ap.add_argument("--homonyms", help="同名詞，逗號分隔，例 宜蘭龜山島,左營龜山,新店龜山（沒有就空）")
