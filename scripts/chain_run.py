@@ -313,7 +313,7 @@ class Chain:
             if bmap.get(url) == title:
                 continue
             line = f"{json.dumps(url, ensure_ascii=False)}: {json.dumps(str(title), ensure_ascii=False)}"
-            hit = [i for i, ln in enumerate(text) if ln.lstrip('"').startswith(url)]
+            hit = [i for i, ln in enumerate(text) if ln.startswith((f"{url}: ", f'"{url}": '))]  # 整條 URL 相符，只比開頭會蓋掉 …/AncientRoad1 這種較長的網址
             if hit:
                 text[hit[0]] = line
             else:
@@ -486,7 +486,7 @@ def selftest():
         (tree / "site" / "pages").mkdir(parents=True)
         (work).mkdir()
         (tree / "scripts" / "hero-prompts.yaml").write_text("a-b: \"x\"\n", encoding="utf-8")
-        (tree / "scripts" / "source-titles.yaml").write_text("# h\nhttps://old.example/1: 舊\n# 失敗清單\n", encoding="utf-8")
+        (tree / "scripts" / "source-titles.yaml").write_text("# h\nhttps://old.example/1: 舊\nhttps://new.example/ab: 長網址舊條目\n# 失敗清單\n", encoding="utf-8")
         (tree / "scripts" / "upload_images_to_drive.py").write_text('DRIVE_ROOT = "ROOT123"\n', encoding="utf-8")
         (tree / "docs" / "HANDOFF-towns-expansion.md").write_text("# H\n\n## 0-XX. 某批\n\n### 進度斷點\n- 舊\n\n## 0-TC. 別節\n- 別\n", encoding="utf-8")
         (tree / "docs" / "cc-writing-plan.md").write_text("# plan\n- 列\n", encoding="utf-8")
@@ -534,7 +534,7 @@ def selftest():
         r = run_chain(cfg, runner_factory(), lambda s: None)
         check("chain 全成功", r["ok"] and r["districts"]["aa"]["ok"], str(r))
         st = (tree / "scripts" / "source-titles.yaml").read_text(encoding="utf-8")
-        check("source-titles 只併本批 URL（舊條目不動、無關條目不進）", "新標題" in st and "舊" in st and "無關" not in st and "改" not in st, st)
+        check("source-titles 只併本批 URL（舊條目不動、無關條目不進）", "新標題" in st and "舊" in st and "長網址舊條目" in st and "無關" not in st and "改" not in st, st)
         check("hero-prompts 加一行", "cc-aa:" in (tree / "scripts" / "hero-prompts.yaml").read_text(encoding="utf-8"))
         check("母本 hero: false 已刪", "hero: false" not in md.read_text(encoding="utf-8"))
         write_backfill(tree, cfg, ["aa"], {"aa": {"chars": 4800}}, lambda s: None)
