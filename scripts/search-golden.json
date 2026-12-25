@@ -82,14 +82,14 @@
   "玉山": [
     "theme-ecology",
     "theme-mountains",
+    "nantou-xinyi",
     "hualien-zhuoxi",
     "theme-national-parks",
     "nantou",
     "tainan-nanhua",
     "taiwan",
     "chiayi-county",
-    "theme-rivers",
-    "kaohsiung"
+    "theme-rivers"
   ],
   "九份": [
     "new-taipei-ruifang",
@@ -127,11 +127,11 @@
     "theme-coast",
     "hualien-xiulin",
     "new-taipei-jinshan",
+    "nantou-xinyi",
     "tainan-anping",
     "hualien-xincheng",
     "kinmen",
-    "taichung-heping",
-    "hualien"
+    "taichung-heping"
   ],
   "濕地": [
     "new-taipei-wugu",

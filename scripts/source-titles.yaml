@@ -2736,6 +2736,7 @@ https://www.ysnp.gov.tw/FAQ/C007000?ID=c7939bca-5d9f-4fde-8c82-9931afbc9289&Page
 https://www.ysnp.gov.tw/Highway/C001300: 公路路況 - 內政部國家公園署玉山國家公園管理處
 https://www.ysnp.gov.tw/StaticPage/AboutUs: 關於我們 - 內政部國家公園署玉山國家公園管理處
 https://www.ysnp.gov.tw/StaticPage/AncientRoad1: 八通關越道 - 內政部國家公園署玉山國家公園管理處
+"https://www.ysnp.gov.tw/StaticPage/AncientRoad": "八通關古道 - 內政部國家公園署玉山國家公園管理處"
 https://www.ysnp.gov.tw/StaticPage/BSE02: 玉山保育歷程 - 內政部國家公園署玉山國家公園管理處
 https://www.ysnp.gov.tw/StaticPage/Origin: 緣起 - 內政部國家公園署玉山國家公園管理處
 https://www.ysnp.gov.tw/Trail/e0befc9d-0707-4ce0-b530-6bde521570f9: 路線介紹 - 八通關越嶺步道系統 - 內政部國家公園署玉山國家公園管理處
@@ -5027,3 +5028,23 @@ https://zh.wikipedia.org/zh-tw/%E5%8D%97%E5%8D%80_(%E8%87%BA%E4%B8%AD%E5%B8%82):
 "https://landscape.forest.gov.tw/File/Periodicals/F5-12-1E-17-65-CB-24-2B-B8-DB-7B-91-A4-C3-85-8F.pdf": "地景保育幻燈片專輯(三十二) 臺灣十大地景專輯（國立臺灣大學臺灣地形研究室，PDF）"
 "https://wwwacc.ntl.edu.tw/public/Attachment/991916523883.pdf": "日月潭水力發電計畫（李文彬，國立臺灣圖書館刊載，PDF）"
 "https://nantou.forest.gov.tw/file/192229": "九九峰自然保留區森林植群及稀有植物資源調查成果報告（林業及自然保育署南投分署委託、國立嘉義大學執行，PDF）"
+"https://etour.cwa.gov.tw/scenery_inpage.php?stn_id=24&scn_id=98": "氣象署數位導覽暨訪客服務網站－玉山氣象站周邊景點：玉山主峰（中央氣象署）"
+"https://photo.ardswc.gov.tw/PhotoStory/Home/Story?StoryID=9ad903e8-616a-41a3-b28b-3184802cdf8a": "「土石流」一詞何時開始廣為人知－1996年重創新中橫的賀伯颱風 | 老照片說故事-農業部農村發展及水土保持署歷史影像平台"
+"https://travel.nantou.gov.tw/news-press/2026%E5%8D%97%E6%8A%95%E6%A2%85%E5%AD%90%E7%AF%80/": "2026南投梅子節-春分一簍梅3/28開鑼 手作青梅DIY即日預約報名可享多重送 | 南投旅遊網"
+"https://twgeoref.gsmma.gov.tw/GipOpenWeb/wSite/ct?xItem=139215&ctNode=1243&mp=6": "臺灣地質知識服務網-地質大事紀-神木村土石流災害"
+"https://www.shini.gov.tw/list/154/10909": "村落簡介-信義鄉公所全球資訊網"
+"https://www.shini.gov.tw/list/154/10912": "村落簡介-信義鄉公所全球資訊網"
+"https://www.shini.gov.tw/list/154/10916": "村落簡介-信義鄉公所全球資訊網"
+"https://www.shini.gov.tw/list/164": "水果及產銷班介紹-信義鄉公所全球資訊網"
+"https://www.shini.gov.tw/list/29": "信義介紹-信義鄉公所全球資訊網"
+"https://www.shini.gov.tw/list/30": "歷史沿革-信義鄉公所全球資訊網"
+"https://www.ysnp.gov.tw/Announcement/C001000?ID=1481d5f4-2ebe-48c3-9f60-481450c9ed8f&PageType=1": "追尋傳統地名與文化意涵，玉管處《山林族語》新書發表 - 新聞快訊 - 內政部國家公園署玉山國家公園管理處"
+"https://www.ysnp.gov.tw/Child/StaticPage/BununKid": "布農族 - 玉山國家公園兒童版"
+"https://www.ysnp.gov.tw/FAQ/C007000?ID=79799d9d-6164-487f-990c-bde6fcc26c86&PageIndex=6&PageType=1": "玉山地名的由來？ - 常見問答 - 內政部國家公園署玉山國家公園管理處"
+"https://www.ysnp.gov.tw/StaticPage/Clan": "氏族 - 內政部國家公園署玉山國家公園管理處"
+"https://www.ysnp.gov.tw/StaticPage/Language": "布農語 - 內政部國家公園署玉山國家公園管理處"
+"https://www.ysnp.gov.tw/StaticPage/Mountain": "玉山百岳 - 內政部國家公園署玉山國家公園管理處"
+"https://www.ysnp.gov.tw/StaticPage/Type": "遊憩型態 - 內政部國家公園署玉山國家公園管理處"
+"https://www.ris.gov.tw/rs-opendata/api/v1/datastore/ODRP014/11510?COUNTY=%E5%8D%97%E6%8A%95%E7%B8%A3&TOWN=%E4%BF%A1%E7%BE%A9%E9%84%89&PAGE=1": "內政部戶政司開放資料 ODRP014（中華民國115年10月，南投縣信義鄉各村里戶數與人口數，API JSON）"
+"https://web-ws.wra.gov.tw/Download.ashx?u=LzAwMS9VcGxvYWQvT2xkRmlsZS93Y2lzL0ZpbGVzL0Vib29rLzAwMDIyNi8yMC0yLnBkZg%3D%3D&n=MjAtMi5wZGY%3D&icon=..pdf": "河川之美 濁水溪之卷（上）（傅金福攝影專書，經濟部水利署網站收錄，PDF）"
+"https://www.cip.gov.tw/data/news/202403/T-00981525.pdf?s=75AE84A7D47B171D&c=9373CEEC79228A4E56FC32CD81987870&fn=050FDB2005B1C0DDB7247A15FC17FDD2BFD5B6061A69112935ABE6F01EC865E079849D32EB7CAFCFBB93C7375DF3F83B78B82532C288D3EC": "公告原住民族委員會核定部落區域範圍（行政院公報第029卷第035期，中華民國112年2月23日，PDF）"

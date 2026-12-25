@@ -32,7 +32,7 @@ office_link_keywords: [沿革, 簡介, 歷史, 地理, 行政區, 認識, 地名
 #   BLOCKED（標 office_blocked）：南投市、名間、集集、中寮、魚池、水里＝WAF 403（signature 型）；國姓＝SSL 憑證驗證失敗（curl rc=60，不加 -k）
 #   竹山：首頁 12-07 重探 200（僅導覽）、內頁（/1475/…）全 403 WAF → 不預標；腳本執行時判成 BLOCKED（首頁可讀、內頁全被擋）
 #   埔里：首頁 302 迴圈（ASP.NET 要 cookie）→ 腳本遇 rc=47 自動開 cookie jar（curl -c/-b 暫存檔）重試，實測可進（慢，約 12 秒）；不預標
-#   可讀（200）：草屯、鹿谷、信義（內文疑 JS 載入）、仁愛
+#   可讀（200）：草屯、鹿谷、信義（2026-12-25 實開：/list/30 靜態有內文）、仁愛
 districts:
   # key=slug（id 為 nantou-nantou，比照 hualien-city→hualien-hualien）
   nantou-city: {name: 南投市, en: Nantou City, office_host: www.ntc.gov.tw, office_pages: [], office_blocked: "WAF 403（Web Application Firewall 簽章，首頁即擋）", lat: 23.9157, lon: 120.6870, commons_categories: ["Category:Nantou City"]}
