@@ -415,6 +415,12 @@
       "type": "縣"
     },
     {
+      "id": "nantou-caotun",
+      "name": "草屯鎮",
+      "county": "南投縣",
+      "type": "鎮"
+    },
+    {
       "id": "nantou-jiji",
       "name": "集集鎮",
       "county": "南投縣",
@@ -437,6 +443,12 @@
       "name": "埔里鎮",
       "county": "南投縣",
       "type": "鎮"
+    },
+    {
+      "id": "nantou-yuchi",
+      "name": "魚池鄉",
+      "county": "南投縣",
+      "type": "鄉"
     },
     {
       "id": "nantou-zhushan",
