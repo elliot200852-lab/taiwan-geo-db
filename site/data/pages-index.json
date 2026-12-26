@@ -445,6 +445,12 @@
       "type": "鎮"
     },
     {
+      "id": "nantou-renai",
+      "name": "仁愛鄉",
+      "county": "南投縣",
+      "type": "鄉"
+    },
+    {
       "id": "nantou-xinyi",
       "name": "信義鄉",
       "county": "南投縣",
@@ -453,6 +459,12 @@
     {
       "id": "nantou-yuchi",
       "name": "魚池鄉",
+      "county": "南投縣",
+      "type": "鄉"
+    },
+    {
+      "id": "nantou-zhongliao",
+      "name": "中寮鄉",
       "county": "南投縣",
       "type": "鄉"
     },
