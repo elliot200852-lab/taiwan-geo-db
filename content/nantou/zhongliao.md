@@ -50,7 +50,6 @@ sources:
   - https://www.ris.gov.tw/info-popudata/app/awFastDownload/file/y0s6-00000.xls/y0s6/00000/
   - https://www.ris.gov.tw/rs-opendata/api/v1/datastore/ODRP014/11510?COUNTY=%E5%8D%97%E6%8A%95%E7%B8%A3&TOWN=%E4%B8%AD%E5%AF%AE%E9%84%89&PAGE=1
   - https://twinfo.ncl.edu.tw/tiqry/hypage.cgi?HYPAGE=search%2Fsearch_res.hpg&dtd_id=4&g=0&sysid=00000176
-  - https://twinfo.ncl.edu.tw/tiqry/hypage.cgi?HYPAGE=search%2Fsearch_res.hpg&dtd_id=4&g=0&sysid=00000144
   - https://ws.th.gov.tw/002/TH/tjpdf20241015/var/www/html/new_site/05publish/03publishquery/02journal/tj/401059408.pdf
   - https://www.wra.gov.tw/wra03/cl.aspx?n=24863
   - https://www.moa.gov.tw/ws.php?id=12430
